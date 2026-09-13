@@ -1,8 +1,18 @@
-// 应用设置 store：主题、压缩预设、GIF 参数、播放器数据、输出目录、侧栏状态的 localStorage 持久化
+// 应用设置 store：主题、压缩预设、GIF 参数、播放器数据、输出目录、侧栏状态与拖动暂停的 localStorage 持久化
 import { defineStore } from 'pinia'
 import { ref, watch } from 'vue'
-import type { PersistedPlayerData } from '@/views/Player/types'
+import type { PersistedPlayerData, ScreenshotMarker } from '@/views/Player/types'
 import { DEFAULT_PLAYER_DATA } from '@/views/Player/types'
+import {
+  loadString,
+  loadBool,
+  loadJson,
+  persist,
+  oneOf,
+  nonEmptyString,
+  clampNumber,
+  minNumber
+} from '@/utils/localStorage'
 
 const THEME_KEY = 'snve-theme'
 const COMPRESS_PRESET_KEY = 'snve-compress-preset'
@@ -10,6 +20,14 @@ const GIF_SETTINGS_KEY = 'snve-gif-settings'
 const PLAYER_DATA_KEY = 'snve-player-data'
 const OUTPUT_DIR_KEY = 'snve-output-dir'
 const SIDEBAR_COLLAPSED_KEY = 'snve-sidebar-collapsed'
+const SCRUB_PAUSE_KEY = 'snve-scrub-pause'
+
+/** 合法分辨率档位（与 CompressParams 的分辨率选项保持一致） */
+const RESOLUTIONS = ['original', '1920:1080', '1280:720', '854:480', '640:360']
+/** 合法 GIF 质量档位 */
+const GIF_QUALITIES = ['high', 'medium', 'low']
+/** 合法播放顺序模式 */
+const PLAY_MODES: PersistedPlayerData['playMode'][] = ['sequential', 'repeat-one', 'repeat-all', 'shuffle']
 
 export interface CompressPreset {
   crfValue: number
@@ -49,72 +67,100 @@ const DEFAULT_GIF_SETTINGS: GifSettings = {
   speed: 1
 }
 
+/** 过滤非字符串元素 */
+function toStringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
+}
+
+/** 过滤非有限数值的键值对（播放位置表） */
+function toNumberRecord(value: unknown): Record<string, number> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return {}
+  }
+  const result: Record<string, number> = {}
+  for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      result[key] = val
+    }
+  }
+  return result
+}
+
+/** 过滤非法截图标记 */
+function toMarkers(value: unknown): ScreenshotMarker[] {
+  if (!Array.isArray(value)) {
+    return []
+  }
+  const result: ScreenshotMarker[] = []
+  for (const item of value) {
+    if (!item || typeof item !== 'object') {
+      continue
+    }
+    const obj = item as Record<string, unknown>
+    if (typeof obj.time === 'number' && Number.isFinite(obj.time) && typeof obj.label === 'string') {
+      result.push({ time: obj.time, label: obj.label })
+    }
+  }
+  return result
+}
+
+// ---- 各设置项的加载与归一化 ----
+
 function loadTheme(): 'dark' | 'light' {
-  try {
-    const saved = localStorage.getItem(THEME_KEY)
-    if (saved === 'light' || saved === 'dark') { return saved }
-  } catch { /* ignore */ }
-  return 'dark'
+  return loadString(THEME_KEY, 'dark') === 'light' ? 'light' : 'dark'
 }
 
-function loadCompressPreset(): CompressPreset {
-  try {
-    const saved = localStorage.getItem(COMPRESS_PRESET_KEY)
-    if (saved) {
-      const parsed = JSON.parse(saved)
-      return { ...DEFAULT_COMPRESS_PRESET, ...parsed }
-    }
-  } catch { /* ignore */ }
-  return { ...DEFAULT_COMPRESS_PRESET }
+function normalizeCompressPreset(raw: Record<string, unknown>): CompressPreset {
+  const merged = { ...DEFAULT_COMPRESS_PRESET, ...raw }
+  return {
+    crfValue: clampNumber(merged.crfValue, 0, 63, DEFAULT_COMPRESS_PRESET.crfValue),
+    resolution: oneOf(merged.resolution, RESOLUTIONS, DEFAULT_COMPRESS_PRESET.resolution),
+    bitrate: typeof merged.bitrate === 'string' ? merged.bitrate : DEFAULT_COMPRESS_PRESET.bitrate,
+    codec: nonEmptyString(merged.codec, DEFAULT_COMPRESS_PRESET.codec),
+    audioBitrate: nonEmptyString(merged.audioBitrate, DEFAULT_COMPRESS_PRESET.audioBitrate),
+    preset: nonEmptyString(merged.preset, DEFAULT_COMPRESS_PRESET.preset),
+    nvencPreset: nonEmptyString(merged.nvencPreset, DEFAULT_COMPRESS_PRESET.nvencPreset),
+    twoPass: typeof merged.twoPass === 'boolean' ? merged.twoPass : DEFAULT_COMPRESS_PRESET.twoPass
+  }
 }
 
-function loadPlayerData(): PersistedPlayerData {
-  try {
-    const saved = localStorage.getItem(PLAYER_DATA_KEY)
-    if (saved) {
-      const parsed = JSON.parse(saved)
-      return { ...DEFAULT_PLAYER_DATA, ...parsed }
-    }
-  } catch { /* ignore */ }
-  return { ...DEFAULT_PLAYER_DATA }
+function normalizeGifSettings(raw: Record<string, unknown>): GifSettings {
+  const merged = { ...DEFAULT_GIF_SETTINGS, ...raw }
+  return {
+    quality: oneOf(merged.quality, GIF_QUALITIES, DEFAULT_GIF_SETTINGS.quality) as GifSettings['quality'],
+    fps: Math.round(clampNumber(merged.fps, 5, 30, DEFAULT_GIF_SETTINGS.fps)),
+    width: nonEmptyString(merged.width, DEFAULT_GIF_SETTINGS.width),
+    loop: Math.round(minNumber(merged.loop, 0, DEFAULT_GIF_SETTINGS.loop)),
+    speed: minNumber(merged.speed, 0.01, DEFAULT_GIF_SETTINGS.speed)
+  }
 }
 
-function loadGifSettings(): GifSettings {
-  try {
-    const saved = localStorage.getItem(GIF_SETTINGS_KEY)
-    if (saved) {
-      const parsed = JSON.parse(saved)
-      const merged: GifSettings = { ...DEFAULT_GIF_SETTINGS, ...parsed }
-      // 字段合法性校验，避免脏数据破坏页面
-      if (merged.quality !== 'high' && merged.quality !== 'medium' && merged.quality !== 'low') {
-        merged.quality = 'medium'
-      }
-      if (typeof merged.fps !== 'number' || !Number.isFinite(merged.fps)) {
-        merged.fps = 10
-      } else {
-        merged.fps = Math.min(Math.max(Math.round(merged.fps), 5), 30)
-      }
-      if (typeof merged.width !== 'string') { merged.width = '480' }
-      if (typeof merged.loop !== 'number' || merged.loop < 0) { merged.loop = 0 }
-      if (typeof merged.speed !== 'number' || merged.speed <= 0) { merged.speed = 1 }
-      return merged
-    }
-  } catch { /* ignore */ }
-  return { ...DEFAULT_GIF_SETTINGS }
+function normalizePlayerData(raw: Record<string, unknown>): PersistedPlayerData {
+  const merged = { ...DEFAULT_PLAYER_DATA, ...raw }
+  return {
+    filePaths: toStringArray(merged.filePaths),
+    lastFolder: typeof merged.lastFolder === 'string' ? merged.lastFolder : DEFAULT_PLAYER_DATA.lastFolder,
+    autoDecrypt: typeof merged.autoDecrypt === 'boolean' ? merged.autoDecrypt : DEFAULT_PLAYER_DATA.autoDecrypt,
+    lastIndex: typeof merged.lastIndex === 'number' && Number.isInteger(merged.lastIndex)
+      ? merged.lastIndex
+      : DEFAULT_PLAYER_DATA.lastIndex,
+    playbackTimes: toNumberRecord(merged.playbackTimes),
+    screenshotMarkers: toMarkers(merged.screenshotMarkers),
+    playMode: oneOf(merged.playMode, PLAY_MODES, DEFAULT_PLAYER_DATA.playMode) as PersistedPlayerData['playMode']
+  }
 }
 
 function loadOutputDir(): string {
-  try {
-    return localStorage.getItem(OUTPUT_DIR_KEY) || ''
-  } catch { return '' }
+  return loadString(OUTPUT_DIR_KEY, '')
 }
 
 function loadSidebarCollapsed(): boolean {
-  try {
-    const saved = localStorage.getItem(SIDEBAR_COLLAPSED_KEY)
-    if (saved !== null) { return saved === 'true' }
-  } catch { /* ignore */ }
-  return false
+  return loadBool(SIDEBAR_COLLAPSED_KEY, false)
+}
+
+/** 拖动时间轴时是否暂停播放（默认开启） */
+function loadPauseOnScrub(): boolean {
+  return loadBool(SCRUB_PAUSE_KEY, true)
 }
 
 function applyTheme(theme: 'dark' | 'light'): void {
@@ -124,12 +170,17 @@ function applyTheme(theme: 'dark' | 'light'): void {
 export const useSettingsStore = defineStore('settings', () => {
   const outputDirectory = ref<string>(loadOutputDir())
   const theme = ref<'dark' | 'light'>(loadTheme())
-  const compressPreset = ref<CompressPreset>(loadCompressPreset())
-  const gifSettings = ref<GifSettings>(loadGifSettings())
-  const playerData = ref<PersistedPlayerData>(loadPlayerData())
+  const compressPreset = ref<CompressPreset>(loadJson(COMPRESS_PRESET_KEY, { ...DEFAULT_COMPRESS_PRESET }, normalizeCompressPreset))
+  const gifSettings = ref<GifSettings>(loadJson(GIF_SETTINGS_KEY, { ...DEFAULT_GIF_SETTINGS }, normalizeGifSettings))
+  const playerData = ref<PersistedPlayerData>(loadJson(PLAYER_DATA_KEY, { ...DEFAULT_PLAYER_DATA }, normalizePlayerData))
   const sidebarCollapsed = ref<boolean>(loadSidebarCollapsed())
+  const pauseOnScrub = ref<boolean>(loadPauseOnScrub())
 
+  /** 设置输出目录（空值忽略，避免清空跨功能共用的"上次目录"记录） */
   function setOutputDirectory(dir: string): void {
+    if (!dir) {
+      return
+    }
     outputDirectory.value = dir
   }
 
@@ -149,36 +200,37 @@ export const useSettingsStore = defineStore('settings', () => {
     sidebarCollapsed.value = !sidebarCollapsed.value
   }
 
-  // 持久化输出目录
+  function setPauseOnScrub(value: boolean): void {
+    pauseOnScrub.value = value
+  }
+
+  // 持久化输出目录（空值不覆盖既有记录）
   watch(outputDirectory, (val) => {
-    try { localStorage.setItem(OUTPUT_DIR_KEY, val) } catch { /* ignore */ }
+    if (val) {
+      persist(OUTPUT_DIR_KEY, val)
+    }
   })
 
   // 持久化主题并应用到 DOM
   watch(theme, (val) => {
-    try { localStorage.setItem(THEME_KEY, val) } catch { /* ignore */ }
+    persist(THEME_KEY, val)
     applyTheme(val)
   }, { immediate: true })
 
   // 持久化压缩预设
-  watch(compressPreset, (val) => {
-    try { localStorage.setItem(COMPRESS_PRESET_KEY, JSON.stringify(val)) } catch { /* ignore */ }
-  }, { deep: true })
+  watch(compressPreset, (val) => persist(COMPRESS_PRESET_KEY, JSON.stringify(val)), { deep: true })
 
   // 持久化 GIF 参数
-  watch(gifSettings, (val) => {
-    try { localStorage.setItem(GIF_SETTINGS_KEY, JSON.stringify(val)) } catch { /* ignore */ }
-  }, { deep: true })
+  watch(gifSettings, (val) => persist(GIF_SETTINGS_KEY, JSON.stringify(val)), { deep: true })
 
   // 持久化播放器数据
-  watch(playerData, (val) => {
-    try { localStorage.setItem(PLAYER_DATA_KEY, JSON.stringify(val)) } catch { /* ignore */ }
-  }, { deep: true })
+  watch(playerData, (val) => persist(PLAYER_DATA_KEY, JSON.stringify(val)), { deep: true })
 
   // 持久化侧栏折叠状态
-  watch(sidebarCollapsed, (val) => {
-    try { localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(val)) } catch { /* ignore */ }
-  })
+  watch(sidebarCollapsed, (val) => persist(SIDEBAR_COLLAPSED_KEY, String(val)))
+
+  // 持久化拖动时间轴暂停开关
+  watch(pauseOnScrub, (val) => persist(SCRUB_PAUSE_KEY, String(val)))
 
   return {
     outputDirectory,
@@ -187,10 +239,12 @@ export const useSettingsStore = defineStore('settings', () => {
     gifSettings,
     playerData,
     sidebarCollapsed,
+    pauseOnScrub,
     setOutputDirectory,
     toggleTheme,
     setCompressPreset,
     setPlayerData,
-    toggleSidebar
+    toggleSidebar,
+    setPauseOnScrub
   }
 })

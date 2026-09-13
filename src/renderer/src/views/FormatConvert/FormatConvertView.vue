@@ -1,24 +1,26 @@
 <!-- 格式转换页面：视频/音频格式互转 -->
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, toRef } from 'vue'
 import { Repeat, Folder, X, Zap, RefreshCw } from 'lucide-vue-next'
 import FileDropZone from '@/components/FileDropZone.vue'
 import ProgressPanel from '@/components/ProgressPanel.vue'
 import { useProgressStore } from '@/stores/progress'
+import { useToolSettingsStore } from '@/stores/toolSettings'
 import { getFileName, formatSize } from '@/utils/format'
 import { useFileList } from '@/composables/useFileList'
 import { VIDEO_FORMATS, AUDIO_FORMATS } from './types'
 import type { MediaKind, FormatOption } from './types'
 
 const progressStore = useProgressStore()
+const toolSettings = useToolSettingsStore()
 const { files, addFiles, removeFile, selectOutputDir } = useFileList('.mp4')
 
 const errorMsg = ref('')
 
-// 媒体类型与目标格式
-const mediaKind = ref<MediaKind>('video')
-const targetFormat = ref('mkv')
-const useCopy = ref(false)
+// 媒体类型与目标格式（跨会话保留上次选择）
+const mediaKind = toRef(toolSettings, 'convertKind')
+const targetFormat = toRef(toolSettings, 'convertFormat')
+const useCopy = toRef(toolSettings, 'convertCopy')
 
 const formatOptions = computed((): FormatOption[] => {
   return mediaKind.value === 'video' ? VIDEO_FORMATS : AUDIO_FORMATS

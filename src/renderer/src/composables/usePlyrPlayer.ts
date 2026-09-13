@@ -2,10 +2,11 @@
  * Plyr 播放器实例 composable：初始化/销毁、倍速、控件栏开关、A-B 循环与事件接线。
  * 从 PlayerView.vue 提取（2026-08）。
  */
-import { ref, shallowRef, watch, type Ref } from 'vue';
+import { ref, shallowRef, watch, toRef, type Ref } from 'vue';
 // @ts-ignore - Plyr ESM default export
 import Plyr from 'plyr';
 import 'plyr/dist/plyr.css';
+import { useToolSettingsStore } from '@/stores/toolSettings';
 import type { PlayerEntry, ThumbnailData } from '@/views/Player/types';
 
 export function usePlyrPlayer(deps: {
@@ -35,9 +36,11 @@ export function usePlyrPlayer(deps: {
   const reactiveCurrentTime = ref(0);
 
   // ---- Toolbar controls ----
+  const toolSettings = useToolSettingsStore();
   const showControlsOverlay = ref(false); // force-show controls bar
-  const autoHideControls = ref(true); // auto-hide toggle
-  const currentSpeed = ref(1); // synced with Plyr speed
+  // 自动隐藏控件与播放倍率跨会话保留
+  const autoHideControls = toRef(toolSettings, 'playerAutoHideControls');
+  const currentSpeed = toRef(toolSettings, 'playerSpeed'); // synced with Plyr speed
   const speedOptions = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
   // ---- A-B loop ----

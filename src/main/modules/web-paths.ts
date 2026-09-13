@@ -2,6 +2,7 @@
 import { app } from 'electron'
 import * as path from 'path'
 import * as fs from 'fs'
+import { readJsonFile, writeJsonFileAtomic } from './json-persist'
 
 /** 网页路径下载状态（字段需与渲染端 views/Download/types 保持对齐） */
 export type WebPageStatus = 'pending' | 'downloaded'
@@ -43,36 +44,24 @@ export class WebPathsManager {
 
   /**
    * 读取全部网页路径条目。
-   * JSON 损坏时把原文件改名保留现场（避免被后续写入覆盖），返回空表 + 错误说明。
+   * JSON 损坏时由 json-persist 把原文件改名保留现场（避免被后续写入覆盖），返回空表 + 错误说明。
    */
   loadAll(): WebPathsLoadResult {
-    if (!fs.existsSync(this.filePath)) {
-      return { entries: [] }
+    const result = readJsonFile<WebPageEntry[]>(this.filePath, [], parseEntriesFile)
+    if (!result.error) {
+      return { entries: result.data }
     }
-    try {
-      const raw = fs.readFileSync(this.filePath, 'utf-8')
-      const parsed = JSON.parse(raw)
-      if (!Array.isArray(parsed)) {
-        throw new Error('根节点不是数组')
-      }
-      return { entries: normalizeEntries(parsed) }
-    } catch {
-      // 损坏文件改名保留现场，避免用户手编内容丢失
-      const invalidPath = this.filePath.replace(/\.json$/, `.invalid-${Date.now()}.json`)
-      try {
-        fs.renameSync(this.filePath, invalidPath)
-      } catch { /* ignore */ }
-      return {
-        entries: [],
-        error: `网页路径文件 JSON 格式错误，原文件已备份为:\n${invalidPath}\n修复后可通过"还原"导入。`
-      }
+    return {
+      entries: [],
+      error: result.invalidPath
+        ? `网页路径文件 JSON 格式错误，原文件已备份为:\n${result.invalidPath}\n修复后可通过"还原"导入。`
+        : '网页路径文件 JSON 格式错误，且原文件备份失败，请检查文件权限。'
     }
   }
 
-  /** 保存全部条目（带缩进格式化，保证可直接查看编辑） */
+  /** 保存全部条目（原子写 + 缩进格式化，保证可直接查看编辑） */
   saveAll(entries: WebPageEntry[]): void {
-    const data = JSON.stringify(entries, null, 2)
-    fs.writeFileSync(this.filePath, data, 'utf-8')
+    writeJsonFileAtomic(this.filePath, entries, true)
   }
 
   /** 备份当前文件内容到目标路径（无文件时写空数组） */
@@ -80,7 +69,7 @@ export class WebPathsManager {
     if (fs.existsSync(this.filePath)) {
       fs.copyFileSync(this.filePath, targetPath)
     } else {
-      fs.writeFileSync(targetPath, '[]', 'utf-8')
+      writeJsonFileAtomic(targetPath, [])
     }
   }
 
@@ -100,6 +89,14 @@ export class WebPathsManager {
     this.saveAll(entries)
     return entries
   }
+}
+
+/** 解析文件根节点：必须是数组，否则抛错交由 json-persist 按损坏处理 */
+function parseEntriesFile(raw: unknown): WebPageEntry[] {
+  if (!Array.isArray(raw)) {
+    throw new Error('根节点不是数组')
+  }
+  return normalizeEntries(raw)
 }
 
 /** 归一化条目：过滤无 url 的脏数据，补齐缺失的 status/id/createdAt */

@@ -1,7 +1,8 @@
 // 色彩调整参数管理组合式函数
-import { reactive, computed } from 'vue'
+import { reactive, computed, watch } from 'vue'
 import type { ComputedRef } from 'vue'
 import type { ColorParams, ColorPreset } from '@/views/ColorAdjust/types'
+import { useToolSettingsStore } from '@/stores/toolSettings'
 
 /** 默认参数（无调整） */
 const DEFAULT_PARAMS: ColorParams = {
@@ -30,7 +31,13 @@ export function useColorParams(): {
   previewFilterStyle: ComputedRef<string>
   isDefault: ComputedRef<boolean>
 } {
-  const params = reactive<ColorParams>({ ...DEFAULT_PARAMS })
+  const toolSettings = useToolSettingsStore()
+  const params = reactive<ColorParams>({ ...toolSettings.colorParams })
+
+  // 参数变化时持久化（跨会话保留上次调整）
+  watch(params, () => {
+    toolSettings.colorParams = { ...params }
+  }, { deep: true })
 
   /** 应用预设 */
   function applyPreset(preset: ColorPreset): void {

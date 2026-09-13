@@ -4,6 +4,7 @@ import * as path from 'path'
 import * as fs from 'fs'
 import { downloadM3u8, type DownloadOptions } from './download'
 import { DownloadHistoryManager } from './download-history'
+import { loadQueueFile, saveQueueFile } from './download-queue-persist'
 import { killFfmpegProc } from './ffmpeg'
 import type { ChildProcess } from 'child_process'
 
@@ -305,44 +306,38 @@ export class DownloadQueueManager {
   /** Immediately save queue state to disk (call on app quit). */
   doSaveToDisk(): void {
     try {
-      const data = JSON.stringify({ items: this.items, concurrency: this.concurrency })
-      fs.writeFileSync(this.getQueueFilePath(), data, 'utf-8')
-    } catch {
-      // Silently ignore write failures
+      saveQueueFile(this.getQueueFilePath(), this.items, this.concurrency)
+    } catch (e) {
+      console.warn('[download-queue] 队列写入失败：', e instanceof Error ? e.message : e)
     }
   }
 
   /** Load queue state from disk and restore items. Called on app startup. */
   loadFromDisk(): void {
-    try {
-      const filePath = this.getQueueFilePath()
-      if (!fs.existsSync(filePath)) { return }
-      const data = fs.readFileSync(filePath, 'utf-8')
-      const parsed = JSON.parse(data) as { items: QueueItem[]; concurrency?: number }
-      if (!parsed.items || !Array.isArray(parsed.items)) { return }
+    const result = loadQueueFile(this.getQueueFilePath())
+    if (result.error) {
+      console.warn('[download-queue] 队列文件读取失败：', result.error)
+    }
 
-      // 恢复上次设置的并发数（钳位 1-8，缺失时保持默认）
-      if (typeof parsed.concurrency === 'number') {
-        this.concurrency = Math.max(1, Math.min(8, Math.round(parsed.concurrency)))
-      }
+    // 恢复上次设置的并发数（解析时已钳位 1-8，缺失时保持当前值）
+    if (result.data.concurrency !== undefined) {
+      this.concurrency = result.data.concurrency
+    }
 
-      // Restore items: downloading/merging → pending (needs re-scheduling), others keep state
-      for (const item of parsed.items) {
-        if (item.status === 'downloading' || item.status === 'merging') {
-          item.status = 'pending'
-          item.progress = { percent: 0, speed: '', eta: '' }
-        }
-        // Cancelled/completed/failed/paused keep their state
-        this.items.push(item)
+    // Restore items: downloading/merging → pending (needs re-scheduling), others keep state
+    for (const item of result.data.items) {
+      if (item.status === 'downloading' || item.status === 'merging') {
+        item.status = 'pending'
+        item.progress = { percent: 0, speed: '', eta: '' }
       }
+      // Cancelled/completed/failed/paused keep their state
+      this.items.push(item)
+    }
 
-      if (this.items.length > 0) {
-        this.notifyStatus()
-        // Schedule any pending/paused items for download
-        this.scheduleTasks()
-      }
-    } catch {
-      // Silently ignore parse failures — start with empty queue
+    if (this.items.length > 0) {
+      this.notifyStatus()
+      // Schedule any pending/paused items for download
+      this.scheduleTasks()
     }
   }
 

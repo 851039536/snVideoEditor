@@ -1,6 +1,6 @@
 <!-- 视频分割/合并/变速页面 -->
 <script setup lang="ts">
-import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted, toRef } from 'vue'
 import {
   Scissors, X, ArrowUp, ArrowDown, Folder, Play, Pause,
   SkipBack, SkipForward, Video, ChevronsLeft, ChevronsRight, RefreshCw
@@ -11,6 +11,7 @@ import ProgressPanel from '@/components/ProgressPanel.vue'
 import ClipList from './ClipList.vue'
 import SpeedPanel from './SpeedPanel.vue'
 import { useProgressStore } from '@/stores/progress'
+import { useToolSettingsStore } from '@/stores/toolSettings'
 import { useVideoPlayer } from '@/composables/useVideoPlayer'
 import { useTrimTimeline } from '@/composables/useTrimTimeline'
 import { useSpeedBatch, speedSegments } from '@/composables/useSpeedBatch'
@@ -22,11 +23,12 @@ import { clamp, swapArrayElements } from '@/utils/math'
 import type { VideoMeta } from '@/types/file'
 
 const store = useProgressStore()
+const toolSettings = useToolSettingsStore()
 const { clearSegments } = useSpeedBatch()
 const { isPreviewing: isSpeedPreviewing, stopSpeedPreview } = useSpeedPreview()
 
-// ---- 模式 ----
-const mode = ref<'split' | 'merge' | 'speed'>('split')
+// ---- 模式（跨会话保留上次选择）----
+const mode = toRef(toolSettings, 'splitMode')
 const modeTabs: Array<{ key: 'split' | 'merge' | 'speed'; label: string }> = [
   { key: 'split', label: '裁剪' },
   { key: 'merge', label: '合并' },
@@ -105,8 +107,8 @@ const speedSegmentOverlays = computed((): { id: string; leftPercent: number; wid
 
 // ---- 步进 ----
 const stepSeconds = ref(10)
-// 快捷键模式：开启后 A/D 定位手柄、空格/回车触发裁剪
-const keyboardShortcutsEnabled = ref(false)
+// 快捷键模式：开启后 A/D 定位手柄、空格/回车触发裁剪（跨会话保留）
+const keyboardShortcutsEnabled = toRef(toolSettings, 'keyboardShortcuts')
 
 // ---- 输出 ----
 const outputDir = ref('')

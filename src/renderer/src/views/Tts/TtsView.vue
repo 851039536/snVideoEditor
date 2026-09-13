@@ -1,15 +1,18 @@
 <!-- TTS 语音合成页面：文本批量转 MP3，语音选择与试听 -->
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, toRef } from 'vue'
 import { AudioLines, Folder, FolderOpen, X, FileText, Volume2, Square, Play, Music } from 'lucide-vue-next'
 import FileDropZone from '@/components/FileDropZone.vue'
 import ProgressPanel from '@/components/ProgressPanel.vue'
 import { useProgressStore } from '@/stores/progress'
+import { useSettingsStore } from '@/stores/settings'
+import { useToolSettingsStore } from '@/stores/toolSettings'
 import { formatSize, getFileName, toFileUrl } from '@/utils/format'
 import { formatDuration } from '@/utils/time'
 import type { TtsFileEntry, TtsVoiceOption } from './types'
 
 const progressStore = useProgressStore()
+const toolSettings = useToolSettingsStore()
 
 const AUDIO_EXTS = ['.mp3', '.wav', '.ogg', '.flac', '.m4a', '.aac', '.wma']
 
@@ -22,10 +25,10 @@ function isAudioFile(filePath: string): boolean {
 const files = ref<TtsFileEntry[]>([])
 const errorMsg = ref('')
 
-// Voice settings
+// Voice settings（语音与语速跨会话保留）
 const voices = ref<TtsVoiceOption[]>([])
-const selectedVoice = ref('')
-const rate = ref(0)
+const selectedVoice = toRef(toolSettings, 'ttsVoice')
+const rate = toRef(toolSettings, 'ttsRate')
 
 // Preview
 const isPreviewing = ref(false)
@@ -38,8 +41,12 @@ const playingOutputPath = ref('')
 const audioCurrentTime = ref(0)
 const audioDuration = ref(0)
 
-// Output
-const outputDir = ref('')
+// Output（复用全局"上次输出目录"，与其它功能的恢复策略保持一致）
+const settingsStore = useSettingsStore()
+const outputDir = computed({
+  get: (): string => settingsStore.outputDirectory,
+  set: (dir: string): void => settingsStore.setOutputDirectory(dir)
+})
 
 const selectedVoiceInfo = computed((): TtsVoiceOption | undefined => {
   return voices.value.find((v) => v.id === selectedVoice.value)

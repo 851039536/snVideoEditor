@@ -1,6 +1,6 @@
 <!-- 音频分割合并页面 -->
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted, toRef } from 'vue'
 import {
   Music, X, ArrowUp, ArrowDown, Folder, Play, Pause,
   SkipBack, SkipForward, Scissors, RefreshCw
@@ -9,6 +9,7 @@ import FileDropZone from '@/components/FileDropZone.vue'
 import ProgressPanel from '@/components/ProgressPanel.vue'
 import ClipList from './ClipList.vue'
 import { useProgressStore } from '@/stores/progress'
+import { useToolSettingsStore } from '@/stores/toolSettings'
 import { useAudioPlayer } from '@/composables/useAudioPlayer'
 import { useTrimTimeline } from '@/composables/useTrimTimeline'
 import { useSplitMerge } from '@/composables/useSplitMerge'
@@ -18,9 +19,10 @@ import { clamp, swapArrayElements } from '@/utils/math'
 import type { AudioMeta } from '../../../../preload/index'
 
 const store = useProgressStore()
+const toolSettings = useToolSettingsStore()
 
-// ---- 模式 ----
-const mode = ref<'split' | 'merge'>('split')
+// ---- 模式（跨会话保留上次选择）----
+const mode = toRef(toolSettings, 'audioSplitMode')
 
 // ---- 文件 ----
 const files = ref<string[]>([])

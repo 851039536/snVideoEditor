@@ -405,9 +405,11 @@ onMounted(async () => {
   }
 });
 
-// 选定目录后同步持久化，下次进入页面自动恢复
+// 选定目录后同步持久化，下次进入页面自动恢复（空值不写回，避免清空全局记录）
 watch(outputDir, (dir): void => {
-  settingsStore.setOutputDirectory(dir);
+  if (dir) {
+    settingsStore.setOutputDirectory(dir);
+  }
 });
 
 onUnmounted(() => {

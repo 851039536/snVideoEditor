@@ -1,8 +1,9 @@
 // 时间轴裁剪 UI 状态与拖拽/微调交互
-import { ref, computed, watch } from 'vue'
+import { ref, computed } from 'vue'
 import type { Ref } from 'vue'
 import { secondsToHMS, hmsToSeconds } from '@/utils/time'
 import { clamp } from '@/utils/math'
+import { useSettingsStore } from '@/stores/settings'
 
 export interface UseTrimTimelineOptions {
   /** Total duration of the video in seconds. */
@@ -39,7 +40,7 @@ export function useTrimTimeline(opts: UseTrimTimelineOptions): {
   startHandleDrag: (handle: 'start' | 'end', e: PointerEvent) => void
   trimDuration: Ref<number>
   trimDurationStr: Ref<string>
-  /** 拖动时间轴时是否暂停播放（持久化到 localStorage） */
+  /** 拖动时间轴时是否暂停播放（经 settings store 统一持久化） */
   pauseOnScrub: Ref<boolean>
   /** 是否正在拖拽播放头（scrub） */
   scrubbing: Ref<boolean>
@@ -162,18 +163,11 @@ export function useTrimTimeline(opts: UseTrimTimelineOptions): {
   const scrubbing = ref(false)
   const lastDragClientX = ref(0)
 
-  // 拖动时间轴时是否暂停播放（持久化到 localStorage）
-  const SCRUB_PAUSE_KEY = 'snve-scrub-pause'
-  function loadScrubPause(): boolean {
-    try {
-      const saved = localStorage.getItem(SCRUB_PAUSE_KEY)
-      if (saved !== null) { return saved !== 'false' }
-    } catch { /* ignore */ }
-    return true
-  }
-  const pauseOnScrub = ref<boolean>(loadScrubPause())
-  watch(pauseOnScrub, (val) => {
-    try { localStorage.setItem(SCRUB_PAUSE_KEY, String(val)) } catch { /* ignore */ }
+  // 拖动时间轴时是否暂停播放（经 settings store 统一持久化，默认开启）
+  const settingsStore = useSettingsStore()
+  const pauseOnScrub = computed({
+    get: () => settingsStore.pauseOnScrub,
+    set: (value: boolean) => settingsStore.setPauseOnScrub(value)
   })
 
   // 手柄滚轮微调：每格 ±0.1s，按住 Shift ±0.02s

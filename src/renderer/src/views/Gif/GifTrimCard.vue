@@ -1,15 +1,17 @@
 <!-- GIF 截取预览卡片：播放器与截取时间轴（交互复刻 SplitMerge 裁剪时间轴） -->
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted, toRef } from 'vue'
 import { Image, Play, Pause, SkipBack, SkipForward, ChevronsLeft, ChevronsRight } from 'lucide-vue-next'
 import { useVideoPlayer } from '@/composables/useVideoPlayer'
 import { useTrimTimeline } from '@/composables/useTrimTimeline'
+import { useToolSettingsStore } from '@/stores/toolSettings'
 import { secondsToHMS } from '@/utils/time'
 import { clamp } from '@/utils/math'
 import { getFileName, toFileUrl } from '@/utils/format'
 import type { FileEntry } from '@/types/file'
 
 const props = defineProps<{ file: FileEntry; speed?: number }>()
+const toolSettings = useToolSettingsStore()
 // 空格/回车快捷键触发转换，由父视图执行
 const emit = defineEmits<{ convert: [] }>()
 
@@ -101,8 +103,8 @@ watch(() => props.speed, () => {
 
 // ---- 步进 / 手柄定位 / 快捷键（复刻 SplitMerge） ----
 const stepSeconds = ref(10)
-// 快捷键模式：开启后 A/D 定位手柄、S 播放/暂停、空格或回车开始转换
-const keyboardShortcutsEnabled = ref(false)
+// 快捷键模式：开启后 A/D 定位手柄、S 播放/暂停、空格或回车开始转换（跨会话保留）
+const keyboardShortcutsEnabled = toRef(toolSettings, 'keyboardShortcuts')
 
 function stepBackward(): void {
   const t = clamp(currentTime.value - stepSeconds.value, 0, maxDuration.value)

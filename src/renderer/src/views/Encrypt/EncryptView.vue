@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted, toRef } from 'vue'
 import { Shield, Lock, Unlock, Folder, Play, Pause, X, FileVideo, FolderOpen, Key, Copy, Check } from 'lucide-vue-next'
 import FileDropZone from '@/components/FileDropZone.vue'
 import ProgressPanel from '@/components/ProgressPanel.vue'
 import { useProgressStore } from '@/stores/progress'
+import { useToolSettingsStore } from '@/stores/toolSettings'
 import { useVideoPlayer } from '@/composables/useVideoPlayer'
 import { formatSize, getFileName, toFileUrl } from '@/utils/format'
 import { secondsToHMS } from '@/utils/time'
@@ -12,9 +13,10 @@ import { DEFAULT_ENCRYPT_KEY, KEY_MASK_PREFIX_LENGTH } from '@/config/crypto'
 import type { CryptoEntry } from './types'
 
 const progressStore = useProgressStore()
+const toolSettings = useToolSettingsStore()
 
-// Mode
-const mode = ref<'encrypt' | 'decrypt'>('encrypt')
+// Mode（跨会话保留上次选择）
+const mode = toRef(toolSettings, 'encryptMode')
 
 // Files
 const files = ref<CryptoEntry[]>([])
