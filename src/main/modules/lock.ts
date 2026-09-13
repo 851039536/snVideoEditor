@@ -2,11 +2,10 @@
  * Shared operation lock to prevent concurrent ffmpeg/crypto operations.
  * Supports optional timeout to prevent permanent lock stalls.
  *
- * Used by both index.ts (wrapOperation) and download-queue.ts.
+ * Used by index.ts (wrapOperation) only.
  */
 let isProcessing = false
 let activeOperationType = ''
-let lockAcquiredAt = 0
 let lockTimeoutId: ReturnType<typeof setTimeout> | null = null
 
 /** Default lock timeout in milliseconds (30 seconds) */
@@ -32,7 +31,6 @@ export function acquireLock(type: string, timeoutMs: number = DEFAULT_LOCK_TIMEO
   }
   isProcessing = true
   activeOperationType = type
-  lockAcquiredAt = Date.now()
 
   // Auto-release after timeout to prevent permanent deadlock
   lockTimeoutId = setTimeout(() => {
@@ -48,22 +46,12 @@ export function acquireLock(type: string, timeoutMs: number = DEFAULT_LOCK_TIMEO
 export function releaseLock(): void {
   isProcessing = false
   activeOperationType = ''
-  lockAcquiredAt = 0
   if (lockTimeoutId !== null) {
     clearTimeout(lockTimeoutId)
     lockTimeoutId = null
   }
 }
 
-export function isLocked(): boolean {
-  return isProcessing
-}
-
 export function getActiveOperationType(): string {
   return activeOperationType
-}
-
-export function getLockDuration(): number {
-  if (!isProcessing || lockAcquiredAt === 0) { return 0 }
-  return Date.now() - lockAcquiredAt
 }

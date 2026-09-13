@@ -284,10 +284,6 @@ export class DownloadQueueManager {
     }
   }
 
-  hasActiveDownload(): boolean {
-    return this.activeIds.size > 0
-  }
-
   // ─── Persistence ───────────────────────────────────────────────────────────
 
   /** Get the JSON file path for queue persistence. */

@@ -15,7 +15,6 @@
     "build:linux": "npm run build && electron-builder --linux"
   },
   "dependencies": {
-    "@electron-toolkit/preload": "^3.0.0",
     "@electron-toolkit/utils": "^3.0.0",
     "edge-tts-universal": "^1.4.0",
     "electron-updater": "^6.1.7",
@@ -36,13 +35,10 @@
     "pinia": "^2.1.7",
     "postcss": "^8.5.0",
     "sass-embedded": "^1.100.0",
-    "tailwind-merge": "^2.5.5",
     "tailwindcss": "^3.4.17",
     "tailwindcss-animate": "^1.0.7",
     "typescript": "^5.4.5",
-    "vfonts": "^0.0.3",
     "vite": "^5.2.12",
-    "vite-plugin-vue-devtools": "^7.2.1",
     "vue": "^3.5.39",
     "vue-router": "^4.3.2",
     "vue-tsc": "^3.3.8"

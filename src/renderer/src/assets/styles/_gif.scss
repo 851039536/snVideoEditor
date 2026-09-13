@@ -2,8 +2,7 @@
 // 结构样式来自 _timeline.scss，此处仅做 Gif 页主题色与尺寸覆盖
 @use 'timeline';
 
-// Local color tokens for alpha compositing
-$_gif-warning: #D29922;         // --color-warning
+// Local color token for alpha compositing
 $_gif-warning-light: #F0A050;   // lighter tint for gradient start
 
 /* Slider color theme (structure from global slider-base) */

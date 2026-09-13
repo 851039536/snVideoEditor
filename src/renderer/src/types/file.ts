@@ -33,7 +33,6 @@ export interface SpeedSegment {
 // 从 preload 重新导出（与 VideoMeta 同模式）；后端 download-queue.ts 的
 // QueueItem 为含主进程私有字段的超集，二者字段需保持对齐。
 export type {
-  QueueStatusType,
   QueueItemDTO as QueueItem,
   QueueStatusDTO as QueueStatus
 } from '../../../preload/index';

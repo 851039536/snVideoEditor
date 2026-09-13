@@ -37,3 +37,6 @@ npm-debug.log*
 
 # Temporary files
 *.tmp
+
+# electron-vite 配置编译临时产物
+electron.vite.config.*.mjs
