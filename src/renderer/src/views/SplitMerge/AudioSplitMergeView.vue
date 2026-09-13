@@ -16,7 +16,7 @@ import { useSplitMerge } from '@/composables/useSplitMerge'
 import { secondsToHMS } from '@/utils/time'
 import { formatSize, getFileName, toFileUrl } from '@/utils/format'
 import { clamp, swapArrayElements } from '@/utils/math'
-import type { AudioMeta } from '../../../../preload/index'
+import type { AudioMeta } from '@/types/file'
 
 const store = useProgressStore()
 const toolSettings = useToolSettingsStore()
@@ -61,14 +61,17 @@ const {
   startPercent, endPercent, playheadPercent: playheadPercentFn,
   startHandleDrag,
   trimDuration, trimDurationStr,
-  startScrub, onGlobalPointerMove, onGlobalPointerUp
+  startScrub, onHandleWheel, onGlobalPointerMove, onGlobalPointerUp
 } = useTrimTimeline({
   duration,
   trimStart: trimStartSec,
   trimEnd: trimEndSec,
   seekTo: seekAudioPlayer,
   currentTime,
-  videoPlayer: audioPlayer
+  videoPlayer: audioPlayer,
+  onScrubPause: () => {
+    isPlaying.value = false
+  }
 })
 const playheadPercent = playheadPercentFn(currentTime)
 
@@ -393,14 +396,16 @@ onUnmounted(() => {
             @pointerdown="startScrub"
           >
             <div class="timeline-dimmed-l" :style="{ width: startPercent + '%' }" />
-            <div class="timeline-selected">
+            <div class="timeline-selected" :style="{ width: (endPercent - startPercent) + '%' }">
               <div
                 class="trim-handle trim-handle-start"
                 @pointerdown="startHandleDrag('start', $event)"
+                @wheel.prevent="onHandleWheel('start', $event)"
               />
               <div
                 class="trim-handle trim-handle-end"
                 @pointerdown="startHandleDrag('end', $event)"
+                @wheel.prevent="onHandleWheel('end', $event)"
               />
             </div>
             <div class="timeline-dimmed-r" :style="{ width: (100 - endPercent) + '%' }" />
@@ -567,10 +572,6 @@ onUnmounted(() => {
 
 <style scoped lang="scss">
 @use '../../assets/styles/timeline';
-
-.player-btn {
-  cursor: pointer;
-}
 
 .timeline-track {
   height: 40px;

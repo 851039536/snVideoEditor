@@ -18,11 +18,6 @@ export interface UseVideoPlayerOptions {
    * Defaults to console.error if not provided.
    */
   onError?: (e: Event) => void
-  /**
-   * Called when play() rejects (e.g. autoplay policy, decode failure).
-   * Defaults to swallowing the error silently.
-   */
-  onPlayError?: (e: unknown) => void
 }
 
 export function useVideoPlayer(options?: UseVideoPlayerOptions): {
@@ -47,8 +42,8 @@ export function useVideoPlayer(options?: UseVideoPlayerOptions): {
     if (vp.paused) {
       try {
         await vp.play()
-      } catch (e) {
-        options?.onPlayError?.(e)
+      } catch {
+        // 播放被拒绝（自动播放策略、解码失败等）时静默忽略，与音频侧保持一致
       }
     } else {
       vp.pause()

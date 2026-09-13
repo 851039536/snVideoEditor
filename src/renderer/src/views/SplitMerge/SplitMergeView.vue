@@ -865,10 +865,6 @@ onUnmounted(() => {
 <style scoped lang="scss">
 @use '../../assets/styles/timeline';
 
-.player-btn {
-  cursor: pointer;
-}
-
 /* ---- Timeline SplitMerge theme ---- */
 .timeline-track {
   height: 48px;
@@ -883,10 +879,6 @@ onUnmounted(() => {
 
 .timeline-playhead {
   outline: 1px solid rgba(255, 107, 107, 0.3);
-}
-
-.timeline-playhead.dragging {
-  transition: none;
 }
 
 .trim-handle {

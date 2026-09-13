@@ -32,10 +32,6 @@ $_gif-warning-light: #F0A050;   // lighter tint for gradient start
   outline: 1px solid rgba(255, 107, 107, 0.3);
 }
 
-.timeline-playhead.dragging {
-  transition: none;
-}
-
 .trim-handle {
   background: hsl(var(--primary));
 }

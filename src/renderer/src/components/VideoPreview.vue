@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Play, FileVideo } from 'lucide-vue-next'
-import type { FileInfo } from '../../../preload/index'
+import { FileVideo } from 'lucide-vue-next'
+import type { FileInfo } from '@/types/file'
 import { formatSize, getFileName } from '@/utils/format'
 
 const props = defineProps<{
@@ -40,12 +40,5 @@ const fileExt = computed((): string => {
         <span v-if="fileSizeStr">{{ fileSizeStr }}</span>
       </div>
     </div>
-
-    <button
-      class="p-1.5 rounded-md bg-bg-primary opacity-0 group-hover:opacity-100 hover:bg-accent-blue/20 transition-all"
-      title="预览"
-    >
-      <Play :size="14" class="text-accent-blue" />
-    </button>
   </div>
 </template>

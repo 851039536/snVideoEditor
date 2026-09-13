@@ -272,6 +272,12 @@
     overflow: hidden;
   }
 
+  /* ---- 播放器控制按钮（各视图共享，勿在组件内重复定义） ---- */
+
+  .player-btn {
+    cursor: pointer;
+  }
+
   /* ---- Slider base (colors set by scoped overrides) ---- */
 
   .slider-base {
@@ -292,27 +298,25 @@
     cursor: pointer;
   }
 
-  /* ---- Timeline handles (shared structure) ---- */
+  /* ---- Timeline handles（结构补充）----
+     位置/尺寸/偏移/光标以各视图 @use 的 _timeline.scss 为准（scoped 优先级更高），
+     此处只保留兜底骨架与 _timeline.scss 未定义的高度、::after 抓手居中能力；
+     需要调整手柄几何时请改 _timeline.scss，不要在此重复定义。 */
 
   .trim-handle {
     position: absolute;
-    top: -0.25rem;
-    width: 1rem;
-    height: calc(100% + 0.5rem);
-    cursor: ew-resize;
     z-index: 10;
+    height: calc(100% + 0.5rem);
     display: flex;
     align-items: center;
     justify-content: center;
   }
 
   .trim-handle-start {
-    left: -0.5rem;
     border-radius: var(--radius-sm, 4px) 0 0 var(--radius-sm, 4px);
   }
 
   .trim-handle-end {
-    right: -0.5rem;
     border-radius: 0 var(--radius-sm, 4px) var(--radius-sm, 4px) 0;
   }
 

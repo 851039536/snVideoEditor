@@ -1,6 +1,8 @@
 // ─── Shared Timeline Component Styles ─────────────────────────────────────────
-// Structural styles for the trim timeline used by GifConvertView & SplitMergeView.
-// Color theming is applied by each view's own stylesheet.
+// Structural styles for the trim timeline used by SplitMergeView /
+// AudioSplitMergeView & GifConvertView（经 _gif.scss）。
+// 轨道几何、手柄位置/尺寸/光标的本处定义优先级高于 global.scss（scoped 属性选择器），
+// 各视图只负责配色。Color theming is applied by each view's own stylesheet.
 
 .timeline-track {
   position: relative;

@@ -1,7 +1,7 @@
 // 渲染进程共享类型：文件条目、分割片段、下载队列与下载页类型（部分自 preload 重新导出）
-import type { VideoMeta } from '../../../preload/index';
+import type { AudioMeta, FileInfo, VideoMeta } from '../../../preload/index';
 
-export type { VideoMeta };
+export type { AudioMeta, FileInfo, VideoMeta };
 
 export interface FileEntry {
   path: string;
