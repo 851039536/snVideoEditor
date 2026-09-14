@@ -1,0 +1,96 @@
+// ============================================================
+// Player 模块 — Plyr 内部 DOM 覆盖样式（全局）
+// Plyr 的控件栏/菜单/进度标记由 JS 动态创建，scoped 的 data-v 属性
+// 不会落在这些节点上，因此本文件只能在非 scoped 的 <style> 中 @use。
+// ============================================================
+
+// 原生控件栏保持贴在画面底部；清掉 Plyr 自带的黑色渐变遮罩，直接浮在画面上
+.plyr.plyr--video .plyr__controls {
+  background: transparent;
+  padding: 0.5rem 0.75rem;
+}
+
+// 控件栏无背景垫底后，滑块圆点跟随前景色以免在浅色画面上消失
+.plyr--video .plyr__controls {
+  --plyr-range-thumb-background: hsl(var(--foreground));
+}
+
+// 中央播放按钮
+.plyr--video .plyr__control--overlaid {
+  background: hsla(0, 0%, 0%, 0.5);
+  backdrop-filter: blur(8px);
+  border: 2px solid hsla(0, 0%, 100%, 0.3);
+  padding: 16px;
+  transition: transform var(--transition-fast, 0.12s), background var(--transition-fast, 0.12s);
+
+  &:hover {
+    transform: scale(1.1);
+    background: hsla(0, 0%, 0%, 0.65);
+  }
+}
+
+// 缓冲进度条：本地文件通常全长已缓冲，它会以斜纹灰带横贯进度条、且两端各溢出 6.5px，
+// 表现为一条多余的"外边线"，此处直接隐藏；未播放区间由 Plyr 保持透明
+.plyr--video .plyr__progress__buffer {
+  display: none;
+}
+
+// 进度条 hover 加粗
+.plyr--video .plyr__progress__container {
+  transition: padding var(--transition-fast, 0.12s);
+}
+
+.plyr--video .plyr__progress input[type='range']::-webkit-slider-runnable-track {
+  transition: height var(--transition-fast, 0.12s);
+}
+
+.plyr--video .plyr__progress input[type='range']:hover::-webkit-slider-runnable-track {
+  height: 6px;
+}
+
+// 设置菜单：玻璃卡片
+.plyr__menu__container {
+  border-radius: var(--radius-md, 8px);
+  box-shadow: 0 8px 24px hsl(0, 0%, 0%, 0.4);
+}
+
+.plyr__menu__container .plyr__control[role='menuitemradio']::before {
+  background: var(--plyr-color-main);
+}
+
+.plyr__tooltip {
+  border-radius: var(--radius-sm, 4px);
+  font-size: 12px;
+  padding: 4px 8px;
+}
+
+// ---- 进度条上的截图标记（圆点） ----
+.plyr__progress__marker {
+  position: absolute;
+  width: 6px !important;
+  height: 6px !important;
+  background: var(--plyr-color-main, hsl(220, 70%, 55%)) !important;
+  border: 2px solid hsl(var(--background));
+  border-radius: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  transition: transform var(--transition-fast, 0.12s);
+}
+
+.plyr__progress__marker:hover {
+  transform: translate(-50%, -50%) scale(1.5);
+}
+
+// ---- 进度条上的 A-B 循环区间（色带，与圆点标记区分） ----
+.plyr__progress__loop {
+  position: absolute;
+  top: 50%;
+  z-index: 2;
+  height: 6px;
+  transform: translateY(-50%);
+  background: hsl(var(--primary) / 0.28);
+  border-left: 2px solid hsl(var(--primary));
+  border-right: 2px solid hsl(var(--primary));
+  border-radius: var(--radius-sm, 4px);
+  pointer-events: none;
+}

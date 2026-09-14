@@ -1,6 +1,6 @@
 <!-- 播放列表面板：文件增删、搜索、拖拽排序 -->
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue';
+import { ref, computed, watch, nextTick, onMounted } from 'vue';
 import { Lock, FileVideo, X, GripVertical, FolderSync, FolderOpen, Search } from 'lucide-vue-next';
 import { formatSize, getFileName } from '@/utils/format';
 import type { PlayerEntry } from './types';
@@ -104,6 +104,28 @@ watch(
   }
 );
 
+// ---- 自动滚动到当前播放项 ----
+const listEl = ref<HTMLElement | null>(null);
+
+/** 滚动当前播放项进入可视区（仅在其处于当前筛选结果中时生效） */
+async function scrollToCurrent(): Promise<void> {
+  await nextTick();
+  const el = listEl.value?.querySelector<HTMLElement>(`[data-idx="${props.currentIndex}"]`);
+  el?.scrollIntoView({ block: 'nearest' });
+}
+
+// 切歌（手动点击或自动连播）后列表跟随当前项
+watch(
+  () => props.currentIndex,
+  (): void => {
+    void scrollToCurrent();
+  }
+);
+
+onMounted((): void => {
+  void scrollToCurrent();
+});
+
 // 模板中无法直接访问 window，需在 script 中包装
 async function selectPlayerFiles(): Promise<string[]> {
   return window.electronAPI.selectPlayerFiles();
@@ -169,10 +191,11 @@ async function selectPlayerFiles(): Promise<string[]> {
         </button>
       </div>
 
-      <div class="space-y-0.5">
+      <div ref="listEl" class="space-y-0.5">
         <div
           v-for="{ file, idx } in filteredFiles"
           :key="file.path"
+          :data-idx="idx"
           class="playlist-item group flex items-center gap-1.5 p-2 rounded-lg transition-colors cursor-pointer border border-transparent"
           :class="[
             idx === currentIndex ? 'bg-accent-blue/10 border-accent-blue/30' : 'hover:bg-bg-tertiary/50',

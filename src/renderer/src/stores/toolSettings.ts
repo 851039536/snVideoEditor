@@ -17,6 +17,8 @@ const AUDIO_SPLIT_MODE_KEY = 'snve-audio-split-mode'
 const KEYBOARD_SHORTCUTS_KEY = 'snve-keyboard-shortcuts'
 const PLAYER_AUTOHIDE_KEY = 'snve-player-autohide'
 const PLAYER_SPEED_KEY = 'snve-player-speed'
+const PLAYER_VOLUME_KEY = 'snve-player-volume'
+const PLAYER_MUTED_KEY = 'snve-player-muted'
 
 /** 合法加密模式（加密 / 解密） */
 const ENCRYPT_MODES = ['encrypt', 'decrypt']
@@ -76,6 +78,9 @@ export const useToolSettingsStore = defineStore('toolSettings', () => {
   const playerSpeed = ref<number>(
     clampNumber(loadNumber(PLAYER_SPEED_KEY, 1), PLAYER_SPEED_MIN, PLAYER_SPEED_MAX, 1)
   )
+  /** 播放器音量（0~1）与静音状态，跨会话保留 */
+  const playerVolume = ref<number>(clampNumber(loadNumber(PLAYER_VOLUME_KEY, 1), 0, 1, 1))
+  const playerMuted = ref<boolean>(loadBool(PLAYER_MUTED_KEY, false))
 
   // 持久化加密模式
   watch(encryptMode, (val) => persist(ENCRYPT_MODE_KEY, val))
@@ -100,6 +105,8 @@ export const useToolSettingsStore = defineStore('toolSettings', () => {
   // 持久化播放器偏好
   watch(playerAutoHideControls, (val) => persist(PLAYER_AUTOHIDE_KEY, String(val)))
   watch(playerSpeed, (val) => persist(PLAYER_SPEED_KEY, String(val)))
+  watch(playerVolume, (val) => persist(PLAYER_VOLUME_KEY, String(val)))
+  watch(playerMuted, (val) => persist(PLAYER_MUTED_KEY, String(val)))
 
   return {
     encryptMode,
@@ -113,6 +120,8 @@ export const useToolSettingsStore = defineStore('toolSettings', () => {
     audioSplitMode,
     keyboardShortcuts,
     playerAutoHideControls,
-    playerSpeed
+    playerSpeed,
+    playerVolume,
+    playerMuted
   }
 })

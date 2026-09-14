@@ -22,6 +22,9 @@ export interface ThumbnailData {
 /** Playback order mode for the playlist */
 export type PlayMode = 'sequential' | 'repeat-one' | 'repeat-all' | 'shuffle';
 
+/** 标记表保留的文件条目上限（防止 localStorage 无界增长） */
+export const MAX_MARKER_FILES = 50;
+
 /** Data persisted to localStorage across app restarts */
 export interface PersistedPlayerData {
   /** Absolute paths of playlist files */
@@ -34,8 +37,8 @@ export interface PersistedPlayerData {
   lastIndex: number;
   /** Per-file playback position in seconds, keyed by file path */
   playbackTimes: Record<string, number>;
-  /** Screenshot markers for the progress bar */
-  screenshotMarkers: ScreenshotMarker[];
+  /** 每个视频独立的截图标记，key 为文件绝对路径 */
+  markersByFile: Record<string, ScreenshotMarker[]>;
   /** Playback order mode */
   playMode: PlayMode;
 }
@@ -46,9 +49,19 @@ export const DEFAULT_PLAYER_DATA: PersistedPlayerData = {
   autoDecrypt: true,
   lastIndex: -1,
   playbackTimes: {},
-  screenshotMarkers: [],
+  markersByFile: {},
   playMode: 'sequential'
 };
+
+/** 断点续播提示：上次播放位置（秒） */
+export interface ResumeNotice {
+  time: number;
+}
+
+/** 播放失败自动跳过的提示信息 */
+export interface SkipNotice {
+  fileName: string;
+}
 
 /**
  * Resolve the actual playable file-system path for an entry.

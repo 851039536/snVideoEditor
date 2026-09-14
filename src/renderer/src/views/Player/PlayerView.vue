@@ -1,22 +1,37 @@
-<!-- 视频播放器页面：播放列表、解密播放调度、持久化与生命周期接线 -->
+<!-- 视频播放器页面：播放列表、解密播放调度、画面内控制台、快捷键与持久化接线 -->
 <script setup lang="ts">
 import { ref, computed, nextTick, onMounted, onBeforeUnmount, onUnmounted, watch } from 'vue';
-import { Play, Lock, LockKeyholeOpen, FileVideo, FolderOpen, Trash2, Camera, X } from 'lucide-vue-next';
+import {
+  Play,
+  Lock,
+  LockKeyholeOpen,
+  FileVideo,
+  FolderOpen,
+  Trash2,
+  X,
+  Eye,
+  EyeOff,
+  History,
+  RotateCcw,
+  AlertTriangle
+} from 'lucide-vue-next';
 import { formatSize, getFileName, toFileUrl } from '@/utils/format';
 import { secondsToHMS } from '@/utils/time';
 import type { VideoMeta } from '@/types/file';
 import { DEFAULT_ENCRYPT_KEY } from '@/config/crypto';
-import type { PlayerEntry, ScreenshotMarker } from './types';
-import { resolvePlayablePath } from './types';
+import type { PlayerEntry, ResumeNotice, ScreenshotMarker, SkipNotice } from './types';
+import { MAX_MARKER_FILES, resolvePlayablePath } from './types';
 import { useSettingsStore } from '@/stores/settings';
 import { useScreenshot } from '@/composables/useScreenshot';
 import { usePlayerThumbnails } from '@/composables/usePlayerThumbnails';
 import { usePlayerDecrypt } from '@/composables/usePlayerDecrypt';
 import { usePlyrPlayer } from '@/composables/usePlyrPlayer';
 import { usePlaybackQueue } from '@/composables/usePlaybackQueue';
+import { PLAYER_SHORTCUT_GROUPS, usePlayerShortcuts } from '@/composables/usePlayerShortcuts';
 import { pLimit } from '@/utils/concurrency';
 import PlaylistPanel from './PlaylistPanel.vue';
 import PlayerToolbar from './PlayerToolbar.vue';
+import ShortcutHelp from './ShortcutHelp.vue';
 import PasswordModal from './PasswordModal.vue';
 import ScreenshotModal from './ScreenshotModal.vue';
 
@@ -24,6 +39,12 @@ import ScreenshotModal from './ScreenshotModal.vue';
 const ERR_NO_VIDEO = '未找到视频文件或加密文件';
 const DEFAULT_FPS = 25;
 const MAX_SAVED_TIMES = 50;
+/** 断点续播提示自动消失时长 */
+const RESUME_NOTICE_MS = 8000;
+/** 跳过坏文件提示自动消失时长 */
+const SKIP_NOTICE_MS = 6000;
+/** 键盘操作反馈气泡展示时长 */
+const ACTION_HINT_MS = 1400;
 
 // ---- State ----
 const files = ref<PlayerEntry[]>([]);
@@ -45,8 +66,19 @@ const tempDirReady = (async (): Promise<void> => {
 // Error display
 const errorMsg = ref('');
 
-// ---- Markers (screenshot positions on progress bar, shared with useScreenshot) ----
-const screenshotMarkers = ref<ScreenshotMarker[]>([]);
+// ---- Markers (per-file screenshot positions on progress bar, keyed by file path) ----
+const markersByFile = ref<Record<string, ScreenshotMarker[]>>({});
+
+// ---- In-picture notices ----
+const resumeNotice = ref<ResumeNotice | null>(null);
+const skipNotice = ref<SkipNotice | null>(null);
+const actionHint = ref('');
+let resumeTimer: ReturnType<typeof setTimeout> | null = null;
+let skipTimer: ReturnType<typeof setTimeout> | null = null;
+let hintTimer: ReturnType<typeof setTimeout> | null = null;
+
+// ---- Shortcut help panel ----
+const showShortcutHelp = ref(false);
 
 // Persisted settings store
 const settingsStore = useSettingsStore();
@@ -105,14 +137,19 @@ const {
   cyclePlayMode,
   playNext,
   playPrev,
-  handleEnded
+  handleEnded,
+  handlePlaybackError,
+  resetSkipCount
 } = usePlaybackQueue({
   files,
   currentIndex,
+  isPlaying,
   playFile: (index: number): void => {
     void playFile(index);
   },
-  replayCurrent
+  replayCurrent,
+  onSkip: handleSkip,
+  onSkipExhausted: handleSkipExhausted
 });
 
 // ---- Plyr player (composable) ----
@@ -121,17 +158,21 @@ const {
   currentPlayingPath,
   reactiveCurrentTime,
   currentSpeed,
-  speedOptions,
-  showControlsOverlay,
   autoHideControls,
   loopStart,
   loopEnd,
   initAndPlay,
   destroyPlayer,
   releaseVideoSource,
-  setSpeed,
-  toggleControlsOverlay,
+  adjustSpeed,
   toggleAutoHide,
+  togglePlay,
+  seekTo,
+  seekBy,
+  seekToFraction,
+  adjustVolume,
+  toggleMute,
+  toggleFullscreen,
   setLoopA,
   setLoopB,
   clearLoop
@@ -141,7 +182,6 @@ const {
   currentFile,
   thumbnailData,
   isPlaying,
-  errorMsg,
   shouldTrackTime: (): boolean => showScreenshotModal.value,
   onPause: scheduleSave,
   onEnded: (): void => {
@@ -150,6 +190,12 @@ const {
   },
   onInit: (): void => {
     renderMarkers();
+  },
+  onError: (): void => {
+    handlePlaybackError();
+  },
+  onResume: (time: number): void => {
+    showResumeNotice(time);
   },
   getSavedTime: (): number => {
     return settingsStore.playerData.playbackTimes[currentFile.value?.path || ''] || 0;
@@ -169,6 +215,7 @@ const {
   captureCurrentFrame,
   captureByTime,
   batchCapture,
+  currentMarkers,
   addCurrentMarker,
   clearAllMarkers,
   renderMarkers
@@ -177,10 +224,8 @@ const {
   currentFileName,
   playerRef: player,
   errorMsg,
-  screenshotMarkers,
-  saveToStore,
-  generateThumbnailsIfNeeded,
-  thumbnailData
+  markersByFile,
+  saveToStore
 });
 
 // ---- Encrypted playback (composable) ----
@@ -207,7 +252,123 @@ const {
   }
 });
 
+// ---- Shortcut help / notices ----
+function openShortcutHelp(): void {
+  showShortcutHelp.value = true;
+}
+
+function closeShortcutHelp(): void {
+  showShortcutHelp.value = false;
+}
+
+/** 键盘操作反馈：短暂显示当前音量/倍速等状态 */
+function showActionHint(text: string): void {
+  actionHint.value = text;
+  if (hintTimer) {
+    clearTimeout(hintTimer);
+  }
+  hintTimer = setTimeout((): void => {
+    hintTimer = null;
+    actionHint.value = '';
+  }, ACTION_HINT_MS);
+}
+
+function closeResumeNotice(): void {
+  if (resumeTimer) {
+    clearTimeout(resumeTimer);
+    resumeTimer = null;
+  }
+  resumeNotice.value = null;
+}
+
+/** 断点续播提示：无操作时自动消失 */
+function showResumeNotice(time: number): void {
+  closeResumeNotice();
+  resumeNotice.value = { time };
+  resumeTimer = setTimeout(closeResumeNotice, RESUME_NOTICE_MS);
+}
+
+/** 放弃续播，从头开始 */
+function restartFromBeginning(): void {
+  closeResumeNotice();
+  seekTo(0);
+  void player.value?.play().catch((): void => {});
+}
+
+function closeSkipNotice(): void {
+  if (skipTimer) {
+    clearTimeout(skipTimer);
+    skipTimer = null;
+  }
+  skipNotice.value = null;
+}
+
+/** 播放失败已自动跳过：提示被跳过的文件 */
+function handleSkip(fileName: string): void {
+  closeSkipNotice();
+  skipNotice.value = { fileName };
+  skipTimer = setTimeout(closeSkipNotice, SKIP_NOTICE_MS);
+}
+
+/** 已无文件可跳过：改用错误横幅告知，避免静默停住 */
+function handleSkipExhausted(): void {
+  const name = currentFileName.value;
+  if (!name) {
+    errorMsg.value = '视频加载失败';
+    return;
+  }
+  errorMsg.value =
+    playMode.value === 'repeat-one' ? `${name} 无法播放（单曲循环不自动跳过）` : `${name} 无法播放，已停止自动跳过`;
+}
+
+// ---- Keyboard shortcuts (Plyr builtin keyboard disabled) ----
+usePlayerShortcuts({
+  enabled: (): boolean => Boolean(currentFile.value),
+  actions: {
+    togglePlay,
+    seekBy,
+    seekToFraction,
+    adjustVolume: (delta: number): void => {
+      adjustVolume(delta);
+      showActionHint(`音量 ${Math.round((player.value?.volume ?? 1) * 100)}%`);
+    },
+    toggleMute: (): void => {
+      toggleMute();
+      showActionHint(player.value?.muted ? '已静音' : '取消静音');
+    },
+    toggleFullscreen,
+    adjustSpeed: (direction: 1 | -1): void => {
+      adjustSpeed(direction);
+      showActionHint(`倍速 ${currentSpeed.value}×`);
+    },
+    stepFrame,
+    playNext: playNextManually,
+    playPrev: playPrevManually,
+    cyclePlayMode,
+    togglePip: (): void => {
+      void togglePip();
+    }
+  }
+});
+
 // ---- Persistence -----
+/** 标记表按文件数上限裁剪：保留当前视频，其余按插入顺序淘汰最早的文件 */
+function pruneMarkerFiles(map: Record<string, ScreenshotMarker[]>): Record<string, ScreenshotMarker[]> {
+  const keys = Object.keys(map);
+  if (keys.length <= MAX_MARKER_FILES) {
+    return map;
+  }
+  const current = currentFile.value?.path;
+  const doomed = new Set(keys.slice(0, keys.length - MAX_MARKER_FILES).filter((k) => k !== current));
+  const next: Record<string, ScreenshotMarker[]> = {};
+  for (const key of keys) {
+    if (!doomed.has(key)) {
+      next[key] = map[key];
+    }
+  }
+  return next;
+}
+
 function saveToStore(): void {
   const times: Record<string, number> = { ...settingsStore.playerData.playbackTimes };
   const key = currentPlayingPath.value;
@@ -221,13 +382,18 @@ function saveToStore(): void {
       delete times[k];
     }
   }
+  const prunedMarkers = pruneMarkerFiles(markersByFile.value);
+  if (prunedMarkers !== markersByFile.value) {
+    // 同步回写内存表，避免会话内标记表无限增长
+    markersByFile.value = prunedMarkers;
+  }
   settingsStore.setPlayerData({
     filePaths: files.value.map((e) => e.path),
     lastFolder: lastFolder.value,
     autoDecrypt: autoDecrypt.value,
     lastIndex: currentIndex.value,
     playbackTimes: times,
-    screenshotMarkers: screenshotMarkers.value,
+    markersByFile: prunedMarkers,
     playMode: playMode.value
   });
 }
@@ -259,8 +425,8 @@ onMounted(async (): Promise<void> => {
   lastFolder.value = pd.lastFolder;
   playMode.value = pd.playMode || 'sequential';
 
-  if (pd.screenshotMarkers?.length > 0) {
-    screenshotMarkers.value = pd.screenshotMarkers;
+  if (Object.keys(pd.markersByFile).length > 0) {
+    markersByFile.value = pd.markersByFile;
   }
 
   if (pd.filePaths.length > 0) {
@@ -271,7 +437,6 @@ onMounted(async (): Promise<void> => {
     }
   }
 
-  window.addEventListener('keydown', onKeydown);
   window.addEventListener('beforeunload', flushSave);
 });
 
@@ -441,10 +606,29 @@ async function startPlayback(): Promise<void> {
   void generateThumbnailsIfNeeded();
 }
 
+/** 列表点击选曲：用户主动操作，重置自动跳过的保护计数 */
+function handleSelectFile(index: number): void {
+  resetSkipCount();
+  void playFile(index);
+}
+
+/** 手动切换上下曲：同属用户主动操作，同样重置跳过保护计数 */
+function playNextManually(): void {
+  resetSkipCount();
+  playNext();
+}
+
+function playPrevManually(): void {
+  resetSkipCount();
+  playPrev();
+}
+
 async function playFile(index: number): Promise<void> {
   // 切换前先落盘旧文件进度：player 实例即将被销毁，pause 事件时机不可靠
   flushSave();
   errorMsg.value = '';
+  closeResumeNotice();
+  closeShortcutHelp();
   clearLoop();
   // 释放上一个 video 元素的文件句柄（playerKey 重建元素不会自动释放），并终止上一个文件的缩略图生成
   await releasePlaybackResources();
@@ -485,19 +669,13 @@ function replayCurrent(): void {
 }
 
 // ---- Frame step / Picture-in-Picture ----
-function stepFrame(dir: number): void {
-  if (!player.value) {
+function stepFrame(dir: 1 | -1): void {
+  const p = player.value;
+  if (!p) {
     return;
   }
-  player.value.pause();
-  const t = (player.value.currentTime || 0) + dir / DEFAULT_FPS;
-  player.value.currentTime = Math.max(0, t);
-}
-function stepForward(): void {
-  stepFrame(1);
-}
-function stepBackward(): void {
-  stepFrame(-1);
+  p.pause();
+  p.currentTime = Math.max(0, (p.currentTime || 0) + dir / DEFAULT_FPS);
 }
 
 async function togglePip(): Promise<void> {
@@ -513,39 +691,6 @@ async function togglePip(): Promise<void> {
     }
   } catch (_e) {
     // PiP unsupported / blocked — ignore silently
-  }
-}
-
-// ---- Keyboard shortcuts (avoid Plyr's built-in space/arrows/M/F) ----
-function onKeydown(e: KeyboardEvent): void {
-  const target = e.target as HTMLElement | null;
-  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
-    return;
-  }
-  if (!currentFile.value) {
-    return;
-  }
-  switch (e.key.toLowerCase()) {
-    case 'n':
-      playNext();
-      break;
-    case 'p':
-      playPrev();
-      break;
-    case 'l':
-      cyclePlayMode();
-      break;
-    case ',':
-      stepBackward();
-      break;
-    case '.':
-      stepForward();
-      break;
-    case 'i':
-      void togglePip();
-      break;
-    default:
-      return;
   }
 }
 
@@ -567,8 +712,15 @@ onBeforeUnmount((): void => {
 });
 
 onUnmounted(async (): Promise<void> => {
-  window.removeEventListener('keydown', onKeydown);
   window.removeEventListener('beforeunload', flushSave);
+  // 清掉未触发的提示定时器，避免卸载后仍写组件状态
+  closeResumeNotice();
+  closeSkipNotice();
+  if (hintTimer) {
+    clearTimeout(hintTimer);
+    hintTimer = null;
+  }
+  actionHint.value = '';
   // 终止后台缩略图 ffmpeg，否则离开页面后源文件仍被占用
   await cancelThumbnailGeneration();
   await cleanupAllTemps();
@@ -577,7 +729,7 @@ onUnmounted(async (): Promise<void> => {
 
 <template>
   <div class="page-container">
-    <!-- Header -->
+    <!-- Header：页面级播放偏好与临时文件管理 -->
     <header class="mb-4">
       <div class="flex items-center gap-3 mb-1">
         <div
@@ -611,6 +763,22 @@ onUnmounted(async (): Promise<void> => {
             <span class="hidden sm:inline">清理 ({{ tempCount }})</span>
           </button>
 
+          <!-- Auto-hide controls preference -->
+          <button
+            @click="toggleAutoHide"
+            class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-all border"
+            :class="
+              autoHideControls
+                ? 'bg-accent-blue/10 border-accent-blue/30 text-accent-blue hover:bg-accent-blue/20'
+                : 'bg-bg-tertiary/60 border-bg-tertiary text-text-muted hover:bg-bg-tertiary'
+            "
+            :title="autoHideControls ? '播放时自动隐藏控件栏' : '控件栏常驻显示'"
+          >
+            <EyeOff v-if="autoHideControls" :size="13" />
+            <Eye v-else :size="13" />
+            <span class="hidden sm:inline">自动隐藏</span>
+          </button>
+
           <!-- Auto-decrypt toggle -->
           <button
             @click="autoDecrypt = !autoDecrypt"
@@ -625,17 +793,6 @@ onUnmounted(async (): Promise<void> => {
             <LockKeyholeOpen v-if="autoDecrypt" :size="13" />
             <Lock v-else :size="13" />
             <span>{{ autoDecrypt ? '自动解密' : '手动解密' }}</span>
-          </button>
-
-          <!-- Screenshot -->
-          <button
-            v-if="currentFile"
-            @click="openScreenshotModal"
-            class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-all border border-bg-tertiary text-text-secondary hover:text-accent-purple hover:border-accent-purple/20"
-            title="视频截图"
-          >
-            <Camera :size="13" />
-            <span class="hidden sm:inline">截图</span>
           </button>
         </div>
       </div>
@@ -658,7 +815,7 @@ onUnmounted(async (): Promise<void> => {
           :current-index="currentIndex"
           :is-playing="isPlaying"
           :last-folder="lastFolder"
-          @select-file="playFile"
+          @select-file="handleSelectFile"
           @remove-file="removeFile"
           @add-files="addFilesAndLoadMeta"
           @scan-dir="selectDir"
@@ -668,20 +825,20 @@ onUnmounted(async (): Promise<void> => {
         />
       </div>
 
-      <!-- Right: Video Player -->
-      <div class="player-main lg:col-span-2 space-y-3">
+      <!-- Right: Video Stage -->
+      <div class="player-main lg:col-span-2">
         <!-- No file selected -->
         <div v-if="!currentFile" class="glass-card player-empty">
           <Play :size="40" class="mb-3 opacity-15" />
           <p class="text-base text-text-muted">从左侧列表选择视频开始播放</p>
         </div>
 
-        <!-- Player Area -->
-        <div v-else>
-          <!-- Single-line info bar above video -->
+        <!-- Video stage: controls float inside the picture -->
+        <div v-else :key="playerKey" class="video-stage glass-card overflow-hidden">
+          <!-- Info bar (above the picture) -->
           <div
-            v-if="currentFile?.meta"
-            class="flex items-center gap-3 px-3 py-1.5 mb-1 rounded-lg text-xs text-text-muted bg-bg-tertiary/40 border border-bg-tertiary"
+            v-if="currentFile.meta"
+            class="flex items-center gap-3 px-3 py-1.5 mb-2 rounded-lg text-xs text-text-muted bg-bg-tertiary/40 border border-bg-tertiary"
           >
             <span class="truncate max-w-[200px]" :title="currentFileName">{{ currentFileName }}</span>
             <span class="w-px h-3 bg-bg-tertiary flex-shrink-0" />
@@ -698,61 +855,84 @@ onUnmounted(async (): Promise<void> => {
             }}</span>
           </div>
 
-          <div :key="playerKey" class="video-player-wrapper glass-card overflow-hidden">
-            <div class="relative bg-black">
-              <video
-                v-if="videoSrc"
-                ref="videoPlayer"
-                :src="videoSrc"
-                class="w-full"
-                style="max-height: 55vh; min-height: 240px"
-                preload="auto"
-                crossorigin="anonymous"
-              />
-              <div v-else class="flex items-center justify-center" style="min-height: 240px">
-                <div class="text-center text-text-muted">
-                  <Lock v-if="currentFile.isEncrypted" :size="28" class="mx-auto mb-2 opacity-30" />
-                  <FileVideo v-else :size="28" class="mx-auto mb-2 opacity-30" />
-                  <p class="text-sm">
-                    {{
-                      currentFile.isEncrypted ? (autoDecrypt ? '正在自动解密...' : '加密视频需输入密码') : '准备播放...'
-                    }}
-                  </p>
-                </div>
+          <div class="relative bg-black">
+            <video
+              v-if="videoSrc"
+              ref="videoPlayer"
+              :src="videoSrc"
+              class="w-full"
+              style="max-height: 55vh; min-height: 240px"
+              preload="auto"
+              crossorigin="anonymous"
+            />
+            <div v-else class="flex items-center justify-center" style="min-height: 240px">
+              <div class="text-center text-text-muted">
+                <Lock v-if="currentFile.isEncrypted" :size="28" class="mx-auto mb-2 opacity-30" />
+                <FileVideo v-else :size="28" class="mx-auto mb-2 opacity-30" />
+                <p class="text-sm">
+                  {{
+                    currentFile.isEncrypted ? (autoDecrypt ? '正在自动解密...' : '加密视频需输入密码') : '准备播放...'
+                  }}
+                </p>
               </div>
             </div>
 
-            <!-- Player Toolbar (below video) -->
-            <PlayerToolbar
-              v-if="videoSrc"
-              :can-prev="canPrev"
-              :can-next="canNext"
-              :play-mode="playMode"
-              :play-mode-label="playModeLabel"
-              :play-mode-icon="playModeIcon"
-              :show-controls-overlay="showControlsOverlay"
-              :auto-hide-controls="autoHideControls"
-              :loop-start="loopStart"
-              :loop-end="loopEnd"
-              :current-speed="currentSpeed"
-              :speed-options="speedOptions"
-              :marker-count="screenshotMarkers.length"
-              @prev="playPrev"
-              @next="playNext"
-              @cycle-mode="cyclePlayMode"
-              @toggle-overlay="toggleControlsOverlay"
-              @toggle-auto-hide="toggleAutoHide"
-              @add-marker="addCurrentMarker"
-              @clear-markers="clearAllMarkers"
-              @set-loop-a="setLoopA"
-              @set-loop-b="setLoopB"
-              @clear-loop="clearLoop"
-              @step-backward="stepBackward"
-              @step-forward="stepForward"
-              @toggle-pip="togglePip"
-              @set-speed="setSpeed"
-            />
+            <!-- In-picture notices -->
+            <div v-if="videoSrc" class="player-notice-stack">
+              <div v-if="resumeNotice" class="player-notice">
+                <History :size="13" class="text-accent-blue flex-shrink-0" />
+                <span>已从 {{ secondsToHMS(resumeNotice.time) }} 继续播放</span>
+                <button class="player-notice__action" @click="restartFromBeginning">
+                  <RotateCcw :size="11" class="mr-1" />
+                  从头播放
+                </button>
+                <button class="player-notice__close" @click="closeResumeNotice" title="关闭提示">
+                  <X :size="12" />
+                </button>
+              </div>
+
+              <div v-if="skipNotice" class="player-notice">
+                <AlertTriangle :size="13" class="text-warning flex-shrink-0" />
+                <span class="truncate">已跳过无法播放的文件：{{ skipNotice.fileName }}</span>
+                <button class="player-notice__close" @click="closeSkipNotice" title="关闭提示">
+                  <X :size="12" />
+                </button>
+              </div>
+
+              <div v-if="actionHint" class="player-notice">
+                <span class="font-mono text-xs">{{ actionHint }}</span>
+              </div>
+            </div>
+
+            <!-- Shortcut help panel (floats inside the picture) -->
+            <ShortcutHelp :show="showShortcutHelp" :groups="PLAYER_SHORTCUT_GROUPS" @close="closeShortcutHelp" />
           </div>
+
+          <!-- Controls below the picture -->
+          <PlayerToolbar
+            v-if="videoSrc"
+            :can-prev="canPrev"
+            :can-next="canNext"
+            :play-mode="playMode"
+            :play-mode-label="playModeLabel"
+            :play-mode-icon="playModeIcon"
+            :loop-start="loopStart"
+            :loop-end="loopEnd"
+            :marker-count="currentMarkers.length"
+            @prev="playPrevManually"
+            @next="playNextManually"
+            @cycle-mode="cyclePlayMode"
+            @add-marker="addCurrentMarker"
+            @clear-markers="clearAllMarkers"
+            @set-loop-a="setLoopA"
+            @set-loop-b="setLoopB"
+            @clear-loop="clearLoop"
+            @step-backward="stepFrame(-1)"
+            @step-forward="stepFrame(1)"
+            @toggle-pip="togglePip"
+            @open-screenshot="openScreenshotModal"
+            @open-shortcuts="openShortcutHelp"
+          />
         </div>
       </div>
     </div>
@@ -797,7 +977,6 @@ onUnmounted(async (): Promise<void> => {
   --plyr-badge-background: hsl(var(--muted));
   --plyr-badge-text-color: hsl(var(--foreground));
   --plyr-range-fill-background: var(--plyr-color-main);
-  --plyr-range-track-background: hsl(var(--border));
   --plyr-control-radius: var(--radius-base, 6px);
   --plyr-control-icon-size: 18px;
   --plyr-font-size-large: 22px;
@@ -807,6 +986,11 @@ onUnmounted(async (): Promise<void> => {
   --plyr-font-size-badge: 11px;
   --plyr-font-family: var(--font-sans);
 }
+</style>
+
+<style lang="scss">
+/* Plyr 内部 DOM 覆盖（动态节点无 scoped 属性，必须全局） */
+@use './_player-plyr';
 </style>
 
 <style scoped lang="scss">

@@ -2,7 +2,7 @@
 import { defineStore } from 'pinia'
 import { ref, watch } from 'vue'
 import type { PersistedPlayerData, ScreenshotMarker } from '@/views/Player/types'
-import { DEFAULT_PLAYER_DATA } from '@/views/Player/types'
+import { DEFAULT_PLAYER_DATA, MAX_MARKER_FILES } from '@/views/Player/types'
 import {
   loadString,
   loadBool,
@@ -86,7 +86,7 @@ function toNumberRecord(value: unknown): Record<string, number> {
   return result
 }
 
-/** 过滤非法截图标记 */
+/** 过滤非法的单文件标记数组 */
 function toMarkers(value: unknown): ScreenshotMarker[] {
   if (!Array.isArray(value)) {
     return []
@@ -99,6 +99,23 @@ function toMarkers(value: unknown): ScreenshotMarker[] {
     const obj = item as Record<string, unknown>
     if (typeof obj.time === 'number' && Number.isFinite(obj.time) && typeof obj.label === 'string') {
       result.push({ time: obj.time, label: obj.label })
+    }
+  }
+  return result
+}
+
+/** 归一化「文件路径 → 标记数组」映射；旧版扁平数组归属文件不可知，直接丢弃 */
+function toMarkersByFile(value: unknown): Record<string, ScreenshotMarker[]> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return {}
+  }
+  // 对象键为插入顺序：超限时保留最新的若干条，与保存侧淘汰最旧文件的策略一致
+  const recent = Object.entries(value as Record<string, unknown>).slice(-MAX_MARKER_FILES)
+  const result: Record<string, ScreenshotMarker[]> = {}
+  for (const [path, list] of recent) {
+    const markers = toMarkers(list)
+    if (path && markers.length > 0) {
+      result[path] = markers
     }
   }
   return result
@@ -145,7 +162,7 @@ function normalizePlayerData(raw: Record<string, unknown>): PersistedPlayerData 
       ? merged.lastIndex
       : DEFAULT_PLAYER_DATA.lastIndex,
     playbackTimes: toNumberRecord(merged.playbackTimes),
-    screenshotMarkers: toMarkers(merged.screenshotMarkers),
+    markersByFile: toMarkersByFile(merged.markersByFile),
     playMode: oneOf(merged.playMode, PLAY_MODES, DEFAULT_PLAYER_DATA.playMode) as PersistedPlayerData['playMode']
   }
 }

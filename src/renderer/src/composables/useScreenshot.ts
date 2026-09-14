@@ -1,10 +1,7 @@
-/**
- * Screenshot & marker management composable for PlayerView.
- * Extracted from PlayerView.vue (2026-06-30).
- */
-import { ref, type Ref } from 'vue';
+/** Player 截图与标记 composable：按文件隔离的标记增删、进度条标记渲染与批量截图 */
+import { ref, computed, type Ref } from 'vue';
 import { secondsToHMS, parseTimeInput } from '@/utils/time';
-import type { PlayerEntry, ScreenshotMarker, ThumbnailData } from '@/views/Player/types';
+import type { PlayerEntry, ScreenshotMarker } from '@/views/Player/types';
 import { resolvePlayablePath } from '@/views/Player/types';
 
 // Pre-compiled regexes
@@ -17,10 +14,8 @@ export function useScreenshot(deps: {
   currentFileName: Ref<string>;
   playerRef: Ref<unknown>; // Plyr instance (any to avoid tight coupling)
   errorMsg: Ref<string>;
-  screenshotMarkers: Ref<ScreenshotMarker[]>;
+  markersByFile: Ref<Record<string, ScreenshotMarker[]>>;
   saveToStore: () => void;
-  generateThumbnailsIfNeeded: () => Promise<void>;
-  thumbnailData: Ref<ThumbnailData | null>;
 }) {
   const showScreenshotModal = ref(false);
   const screenshotTimeInput = ref('');
@@ -28,6 +23,28 @@ export function useScreenshot(deps: {
   const capturing = ref(false);
   const captureProgress = ref({ current: 0, total: 0 });
   const screenshotMode = ref<'current' | 'custom' | 'batch'>('current');
+
+  /** 当前视频的标记集合（按文件路径隔离，未创建时为空数组） */
+  const currentMarkers = computed((): ScreenshotMarker[] => {
+    const path = deps.currentFile.value?.path;
+    if (!path) {
+      return [];
+    }
+    return deps.markersByFile.value[path] ?? [];
+  });
+
+  /** 取得当前视频的标记数组（不存在时挂到表上） */
+  function ensureMarkers(): ScreenshotMarker[] {
+    const path = deps.currentFile.value?.path;
+    if (!path) {
+      return [];
+    }
+    const map = deps.markersByFile.value;
+    if (!map[path]) {
+      map[path] = [];
+    }
+    return map[path];
+  }
 
   // Helper: get actual input path (decrypted temp or original)
   function getScreenshotInputPath(): string {
@@ -117,13 +134,14 @@ export function useScreenshot(deps: {
       }
     }
 
+    const markers = ensureMarkers();
     for (const timeSec of capturedTimes) {
       const rounded = Math.round(timeSec);
-      if (deps.screenshotMarkers.value.some((m) => Math.abs(m.time - rounded) < 1)) {
+      if (markers.some((m) => Math.abs(m.time - rounded) < 1)) {
         continue;
       }
-      const label = `截图 ${deps.screenshotMarkers.value.length + 1}`;
-      deps.screenshotMarkers.value.push({ time: rounded, label });
+      const label = `截图 ${markers.length + 1}`;
+      markers.push({ time: rounded, label });
     }
     if (capturedTimes.length > 0) {
       renderMarkers();
@@ -158,12 +176,15 @@ export function useScreenshot(deps: {
 
   // ---- Marker management ----
   function addMarker(timeSec: number, labelPrefix = '截图'): void {
-    const rounded = Math.round(timeSec);
-    if (deps.screenshotMarkers.value.some((m) => Math.abs(m.time - rounded) < 1)) {
+    if (!deps.currentFile.value) {
       return;
     }
-    const label = `${labelPrefix} ${deps.screenshotMarkers.value.length + 1}`;
-    deps.screenshotMarkers.value.push({ time: rounded, label });
+    const markers = ensureMarkers();
+    const rounded = Math.round(timeSec);
+    if (markers.some((m) => Math.abs(m.time - rounded) < 1)) {
+      return;
+    }
+    markers.push({ time: rounded, label: `${labelPrefix} ${markers.length + 1}` });
     renderMarkers();
   }
 
@@ -178,13 +199,18 @@ export function useScreenshot(deps: {
   }
 
   function removeMarkerByIndex(index: number): void {
-    deps.screenshotMarkers.value.splice(index, 1);
+    const markers = ensureMarkers();
+    markers.splice(index, 1);
     renderMarkers();
     deps.saveToStore();
   }
 
   function clearAllMarkers(): void {
-    deps.screenshotMarkers.value = [];
+    const path = deps.currentFile.value?.path;
+    if (!path) {
+      return;
+    }
+    delete deps.markersByFile.value[path];
     renderMarkers();
     deps.saveToStore();
   }
@@ -194,12 +220,14 @@ export function useScreenshot(deps: {
     const player = deps.playerRef.value as {
       elements?: { progress?: HTMLElement };
       currentTime?: number;
+      duration?: number;
     } | null;
     if (!player) {
       return;
     }
-    const dur = deps.currentFile.value?.meta?.duration;
-    if (!dur || dur <= 0) {
+    // 元数据缺失（ffprobe 失败）时退回播放器实际时长，保证标记仍能落位
+    const dur = deps.currentFile.value?.meta?.duration || Number(player.duration) || 0;
+    if (dur <= 0) {
       return;
     }
 
@@ -211,8 +239,10 @@ export function useScreenshot(deps: {
     // Remove existing markers
     progressEl.querySelectorAll('.plyr__progress__marker').forEach((el) => el.remove());
 
-    for (let i = 0; i < deps.screenshotMarkers.value.length; i++) {
-      const m = deps.screenshotMarkers.value[i];
+    // 仅渲染当前视频的标记，避免跨文件错位
+    const markers = currentMarkers.value;
+    for (let i = 0; i < markers.length; i++) {
+      const m = markers[i];
       const pct = (m.time / dur) * 100;
       if (pct < 0 || pct > 100) {
         continue;
@@ -247,6 +277,7 @@ export function useScreenshot(deps: {
     captureByTime,
     batchCapture,
     // Markers
+    currentMarkers,
     addCurrentMarker,
     clearAllMarkers,
     renderMarkers

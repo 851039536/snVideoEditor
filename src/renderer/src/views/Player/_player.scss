@@ -1,55 +1,201 @@
 // ============================================================
-// Player Module — shared SCSS partial
-// Used by: PlayerView.vue, PlaylistPanel.vue
+// Player 模块 — 共享 SCSS partial（模板渲染类样式）
+// Used by: PlayerView.vue, PlayerToolbar.vue, ShortcutHelp.vue, PlaylistPanel.vue
+// Plyr 内部 DOM 覆盖见 _player-plyr.scss（需在非 scoped 块中引入）
 // ============================================================
 
-// Make Plyr controls bar background match dark theme
-.plyr--video .plyr__controls {
-  background: linear-gradient(to top, hsl(var(--background) / 0.92), transparent);
-  padding: 0.5rem 0.75rem;
+// ---- 视频舞台 ----
+.video-stage {
+  position: relative;
 }
 
-// Play large (center button) — match our old overlay style
-.plyr--video .plyr__control--overlaid {
-  background: hsla(0, 0%, 0%, 0.5);
-  backdrop-filter: blur(8px);
-  border: 2px solid hsla(0, 0%, 100%, 0.3);
-  padding: 16px;
-  transition: transform var(--transition-fast, 0.12s), background var(--transition-fast, 0.12s);
+// ---- 画面下方扩展栏（视频画面之外的工具行） ----
+.player-ext-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.125rem;
+  margin-top: 0.5rem;
+  user-select: none;
 
-  &:hover {
-    transform: scale(1.1);
-    background: hsla(0, 0%, 0%, 0.65);
+  button {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.25rem 0.375rem;
+    border-radius: var(--radius-sm, 4px);
+    font-size: 11px;
+    font-weight: 500;
+    color: hsl(var(--foreground));
+    cursor: pointer;
+    transition: color var(--transition-fast, 0.12s), background var(--transition-fast, 0.12s);
+
+    &:hover:not(:disabled) {
+      color: hsl(var(--foreground));
+      background: hsl(var(--border) / 0.5);
+    }
+
+    &:disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+    }
+  }
+
+  // 激活态（播放模式非顺序、A/B 已设、标记清除等高亮）
+  .is-active {
+    color: var(--color-accent-blue);
+    background: hsl(var(--primary) / 0.14);
+  }
+
+  // A/B 键帽：提升一级特异性以覆盖 button 的字重
+  .player-ext-bar__key {
+    font-family: var(--font-mono);
+    font-weight: 600;
+  }
+
+  &__sep {
+    flex-shrink: 0;
+    width: 1px;
+    height: 14px;
+    margin: 0 0.25rem;
+    background: hsl(var(--border) / 0.7);
+  }
+
+  &__push {
+    margin-left: auto;
   }
 }
 
-// Progress bar — thicker on hover
-.plyr--video .plyr__progress__container {
-  transition: padding var(--transition-fast, 0.12s);
+// ---- 画面内提示胶囊（断点续播 / 跳过坏文件） ----
+.player-notice-stack {
+  position: absolute;
+  top: 0.75rem;
+  left: 0.75rem;
+  right: 0.75rem;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.375rem;
+  pointer-events: none;
 }
 
-.plyr--video .plyr__progress input[type='range']::-webkit-slider-runnable-track {
-  transition: height var(--transition-fast, 0.12s);
-}
-.plyr--video .plyr__progress input[type='range']:hover::-webkit-slider-runnable-track {
-  height: 6px;
-}
-
-// Settings menu — glass card
-.plyr__menu__container {
-  border-radius: var(--radius-md, 8px);
-  box-shadow: 0 8px 24px hsl(0, 0%, 0%, 0.4);
-
-  .plyr__control[role='menuitemradio']::before {
-    background: var(--plyr-color-main);
-  }
-}
-
-// Tooltip styling
-.plyr__tooltip {
-  border-radius: var(--radius-sm, 4px);
+.player-notice {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  max-width: 100%;
+  padding: 0.375rem 0.5rem 0.375rem 0.75rem;
+  border-radius: 9999px;
+  background: hsl(var(--background) / 0.85);
+  backdrop-filter: blur(12px);
+  border: 1px solid hsl(var(--border) / 0.7);
+  box-shadow: 0 4px 16px hsl(0, 0%, 0%, 0.25);
+  color: hsl(var(--foreground));
   font-size: 12px;
-  padding: 4px 8px;
+  pointer-events: auto;
+  animation: playerNoticeIn var(--transition-normal, 0.2s) ease-out;
+
+  &__action {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.125rem 0.5rem;
+    border-radius: 9999px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--color-accent-blue);
+    background: hsl(var(--primary) / 0.12);
+    cursor: pointer;
+    transition: background var(--transition-fast, 0.12s);
+
+    &:hover {
+      background: hsl(var(--primary) / 0.22);
+    }
+  }
+
+  &__close {
+    display: inline-flex;
+    padding: 0.125rem;
+    border-radius: 50%;
+    color: hsl(var(--muted-foreground));
+    cursor: pointer;
+    transition: color var(--transition-fast, 0.12s);
+
+    &:hover {
+      color: hsl(var(--foreground));
+    }
+  }
+}
+
+@keyframes playerNoticeIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+// ---- 快捷键帮助面板 ----
+.shortcut-help {
+  position: absolute;
+  right: 0.75rem;
+  bottom: 0.75rem;
+  z-index: 6;
+  width: min(30rem, calc(100% - 1.5rem));
+  max-height: calc(100% - 1.5rem);
+  overflow-y: auto;
+  padding: 0.875rem 1rem;
+  border-radius: var(--radius-md, 8px);
+  background: hsl(var(--background) / 0.94);
+  backdrop-filter: blur(16px);
+  border: 1px solid hsl(var(--border) / 0.7);
+  box-shadow: 0 12px 32px hsl(0, 0%, 0%, 0.45);
+
+  &__grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem 1.25rem;
+  }
+
+  &__row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.125rem 0;
+    font-size: 12px;
+  }
+
+  &__keys {
+    flex-shrink: 0;
+    padding: 0.125rem 0.375rem;
+    border-radius: var(--radius-sm, 4px);
+    border: 1px solid hsl(var(--border));
+    background: hsl(var(--muted) / 0.6);
+    color: hsl(var(--foreground));
+    font-family: var(--font-mono);
+    font-size: 10px;
+    white-space: nowrap;
+  }
+
+  &__label {
+    color: hsl(var(--muted-foreground));
+    text-align: right;
+  }
+
+  &__title {
+    margin-bottom: 0.375rem;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: hsl(var(--muted-foreground));
+  }
 }
 
 // ---- Playlist Item (Drag) ----
@@ -102,27 +248,6 @@
   }
 }
 
-// ---- Player Toolbar (below video) ----
-.player-toolbar {
-  user-select: none;
-}
-
-// ---- Plyr markers (screenshot points) ----
-.plyr__progress__marker {
-  width: 6px !important;
-  height: 6px !important;
-  background: var(--plyr-color-main, hsl(220, 70%, 55%)) !important;
-  border: 2px solid hsl(var(--background));
-  border-radius: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  transition: transform var(--transition-fast, 0.12s);
-
-  &:hover {
-    transform: translate(-50%, -50%) scale(1.5);
-  }
-}
-
 // ---- Responsive: small screen collapse sidebar ----
 @media (max-width: 1024px) {
   .player-layout {
@@ -139,5 +264,3 @@
     order: 1;
   }
 }
-
-
