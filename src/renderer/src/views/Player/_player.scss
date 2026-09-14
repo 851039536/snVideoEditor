@@ -4,11 +4,6 @@
 // Plyr 内部 DOM 覆盖见 _player-plyr.scss（需在非 scoped 块中引入）
 // ============================================================
 
-// ---- 视频舞台 ----
-.video-stage {
-  position: relative;
-}
-
 // ---- 画面下方扩展栏（视频画面之外的工具行） ----
 .player-ext-bar {
   display: flex;

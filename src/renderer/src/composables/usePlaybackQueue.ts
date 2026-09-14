@@ -111,15 +111,19 @@ export function usePlaybackQueue(deps: {
     return idx;
   }
 
-  /** 自动跳过时计算下一个候选索引；无候选返回 -1 */
-  function nextIndexForSkip(): number {
+  /** 计算下一个候选索引（自动切歌与失败跳过共用同一条路）；无候选返回 -1 */
+  function nextIndex(): number {
     const n = deps.files.value.length;
-    const cur = deps.currentIndex.value;
-    if (n <= 1 || cur < 0) {
+    if (n === 0) {
       return -1;
     }
     if (playMode.value === 'shuffle') {
-      return pickShuffleIndex();
+      return n > 1 ? pickShuffleIndex() : 0;
+    }
+    const cur = deps.currentIndex.value;
+    if (cur < 0) {
+      // 尚未选中任何文件：从第一首开始
+      return 0;
     }
     if (cur < n - 1) {
       return cur + 1;
@@ -128,17 +132,9 @@ export function usePlaybackQueue(deps: {
   }
 
   function playNext(): void {
-    if (playMode.value === 'shuffle') {
-      const idx = pickShuffleIndex();
-      if (idx >= 0) {
-        deps.playFile(idx);
-      }
-      return;
-    }
-    if (hasNext.value) {
-      deps.playFile(deps.currentIndex.value + 1);
-    } else if (playMode.value === 'repeat-all' && deps.files.value.length > 0) {
-      deps.playFile(0);
+    const next = nextIndex();
+    if (next >= 0) {
+      deps.playFile(next);
     }
   }
 
@@ -174,7 +170,7 @@ export function usePlaybackQueue(deps: {
       deps.onSkipExhausted();
       return;
     }
-    const next = nextIndexForSkip();
+    const next = nextIndex();
     if (next < 0) {
       consecutiveSkips = 0;
       deps.onSkipExhausted();
@@ -190,8 +186,6 @@ export function usePlaybackQueue(deps: {
     playMode,
     playModeLabel,
     playModeIcon,
-    hasNext,
-    hasPrev,
     canNext,
     canPrev,
     cyclePlayMode,

@@ -57,6 +57,15 @@ export function usePlyrPlayer(deps: {
   // ---- Volume / mute persistence (debounced) ----
   let volumeTimer: ReturnType<typeof setTimeout> | null = null;
 
+  /** 把当前音量/静音状态写回 store（防抖写入与销毁前立即写入共用） */
+  function writeVolumeToStore(): void {
+    if (!player.value) {
+      return;
+    }
+    toolSettings.playerVolume = player.value.volume ?? 1;
+    toolSettings.playerMuted = Boolean(player.value.muted);
+  }
+
   /** 防抖写回音量与静音状态，避免拖动音量条时打爆 localStorage */
   function persistVolume(): void {
     if (volumeTimer) {
@@ -64,11 +73,7 @@ export function usePlyrPlayer(deps: {
     }
     volumeTimer = setTimeout((): void => {
       volumeTimer = null;
-      if (!player.value) {
-        return;
-      }
-      toolSettings.playerVolume = player.value.volume ?? 1;
-      toolSettings.playerMuted = Boolean(player.value.muted);
+      writeVolumeToStore();
     }, VOLUME_PERSIST_DEBOUNCE);
   }
 
@@ -78,11 +83,7 @@ export function usePlyrPlayer(deps: {
       clearTimeout(volumeTimer);
       volumeTimer = null;
     }
-    if (!player.value) {
-      return;
-    }
-    toolSettings.playerVolume = player.value.volume ?? 1;
-    toolSettings.playerMuted = Boolean(player.value.muted);
+    writeVolumeToStore();
   }
 
   // ---- Scrub pause (拖动进度条时按偏好暂停，松手后按拖动前状态恢复) ----

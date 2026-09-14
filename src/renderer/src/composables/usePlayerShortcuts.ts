@@ -17,6 +17,7 @@ export interface ShortcutGroup {
   items: { keys: string; label: string }[];
 }
 
+/** ⚠️ PlayerToolbar 各按钮的 title 同样标注了键位，调整键位时需同步这两处 */
 export const PLAYER_SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
     title: '播放与进度',

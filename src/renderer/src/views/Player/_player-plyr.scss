@@ -4,15 +4,11 @@
 // 不会落在这些节点上，因此本文件只能在非 scoped 的 <style> 中 @use。
 // ============================================================
 
-// 原生控件栏保持贴在画面底部；清掉 Plyr 自带的黑色渐变遮罩，直接浮在画面上
+// 原生控件栏保持贴在画面底部：清掉 Plyr 自带的黑色渐变遮罩，并让滑块圆点跟随前景色
 .plyr.plyr--video .plyr__controls {
+  --plyr-range-thumb-background: hsl(var(--foreground));
   background: transparent;
   padding: 0.5rem 0.75rem;
-}
-
-// 控件栏无背景垫底后，滑块圆点跟随前景色以免在浅色画面上消失
-.plyr--video .plyr__controls {
-  --plyr-range-thumb-background: hsl(var(--foreground));
 }
 
 // 中央播放按钮
@@ -35,11 +31,7 @@
   display: none;
 }
 
-// 进度条 hover 加粗
-.plyr--video .plyr__progress__container {
-  transition: padding var(--transition-fast, 0.12s);
-}
-
+// 进度条 hover 加粗（Plyr 不会改动画道的 padding，此处只过渡高度）
 .plyr--video .plyr__progress input[type='range']::-webkit-slider-runnable-track {
   transition: height var(--transition-fast, 0.12s);
 }

@@ -117,7 +117,6 @@ export function usePlayerThumbnails(deps: {
   }
 
   return {
-    thumbnailGenerating,
     thumbnailData,
     generateThumbnailsIfNeeded,
     cancelThumbnailGeneration
