@@ -1,0 +1,14 @@
+// ============================================================
+// Player 模块 — 跨组件共享样式
+// Used by: PlayerView.vue, PlaylistPanel.vue
+// ============================================================
+
+// ---- Empty State ----
+.player-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 3rem 1rem;
+  color: hsl(var(--muted-foreground));
+}

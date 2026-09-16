@@ -279,5 +279,6 @@ async function selectPlayerFiles(): Promise<string[]> {
 </template>
 
 <style scoped lang="scss">
-@use './_player';
+@use './_player-playlist';
+@use './_player-common';
 </style>

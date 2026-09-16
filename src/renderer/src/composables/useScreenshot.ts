@@ -1,6 +1,7 @@
 /** Player 截图与标记 composable：按文件隔离的标记增删、进度条标记渲染与批量截图 */
 import { ref, computed, type Ref } from 'vue';
 import { secondsToHMS, parseTimeInput } from '@/utils/time';
+import { prepareProgressOverlay } from '@/utils/plyrOverlay';
 import type { PlayerEntry, ScreenshotMarker } from '@/views/Player/types';
 import { resolvePlayablePath } from '@/views/Player/types';
 
@@ -231,13 +232,10 @@ export function useScreenshot(deps: {
       return;
     }
 
-    const progressEl = player.elements?.progress as HTMLElement | null;
+    const progressEl = prepareProgressOverlay(player, 'plyr__progress__marker');
     if (!progressEl) {
       return;
     }
-
-    // Remove existing markers
-    progressEl.querySelectorAll('.plyr__progress__marker').forEach((el) => el.remove());
 
     // 仅渲染当前视频的标记，避免跨文件错位
     const markers = currentMarkers.value;

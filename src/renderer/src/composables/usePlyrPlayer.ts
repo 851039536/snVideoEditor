@@ -9,6 +9,7 @@ import 'plyr/dist/plyr.css';
 import { useToolSettingsStore } from '@/stores/toolSettings';
 import { useSettingsStore } from '@/stores/settings';
 import type { PlayerEntry, ThumbnailData } from '@/views/Player/types';
+import { prepareProgressOverlay } from '@/utils/plyrOverlay';
 
 /** 音量/静音写入 localStorage 的防抖间隔（拖动音量条会高频触发 volumechange） */
 const VOLUME_PERSIST_DEBOUNCE = 200;
@@ -191,11 +192,10 @@ export function usePlyrPlayer(deps: {
   /** 在进度条上绘制 A-B 循环区间色带（与截图标记同为 Plyr DOM 注入范式） */
   function renderLoopRange(): void {
     const p = player.value;
-    const progressEl = p?.elements?.progress as HTMLElement | undefined;
+    const progressEl = prepareProgressOverlay(p, 'plyr__progress__loop');
     if (!progressEl) {
       return;
     }
-    progressEl.querySelectorAll('.plyr__progress__loop').forEach((el) => el.remove());
     const dur = Number(p?.duration) || 0;
     const a = loopStart.value;
     const b = loopEnd.value;

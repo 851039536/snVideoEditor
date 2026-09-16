@@ -28,6 +28,7 @@ import { usePlayerDecrypt } from '@/composables/usePlayerDecrypt';
 import { usePlyrPlayer } from '@/composables/usePlyrPlayer';
 import { usePlaybackQueue } from '@/composables/usePlaybackQueue';
 import { PLAYER_SHORTCUT_GROUPS, usePlayerShortcuts } from '@/composables/usePlayerShortcuts';
+import { useAutoDismissNotice } from '@/composables/useAutoDismissNotice';
 import { pLimit } from '@/utils/concurrency';
 import PlaylistPanel from './PlaylistPanel.vue';
 import PlayerToolbar from './PlayerToolbar.vue';
@@ -69,13 +70,19 @@ const errorMsg = ref('');
 // ---- Markers (per-file screenshot positions on progress bar, keyed by file path) ----
 const markersByFile = ref<Record<string, ScreenshotMarker[]>>({});
 
-// ---- In-picture notices ----
-const resumeNotice = ref<ResumeNotice | null>(null);
-const skipNotice = ref<SkipNotice | null>(null);
-const actionHint = ref('');
-let resumeTimer: ReturnType<typeof setTimeout> | null = null;
-let skipTimer: ReturnType<typeof setTimeout> | null = null;
-let hintTimer: ReturnType<typeof setTimeout> | null = null;
+// ---- In-picture notices（三套提示共用自动消失控制器，时长见文件头常量） ----
+const {
+  value: resumeNotice,
+  show: showResumeNotice,
+  hide: closeResumeNotice
+} = useAutoDismissNotice<ResumeNotice>(RESUME_NOTICE_MS);
+const {
+  value: skipNotice,
+  show: showSkipNotice,
+  hide: closeSkipNotice
+} = useAutoDismissNotice<SkipNotice>(SKIP_NOTICE_MS);
+const { value: actionHint, show: showActionHint, hide: closeActionHint } =
+  useAutoDismissNotice<string>(ACTION_HINT_MS);
 
 // ---- Shortcut help panel ----
 const showShortcutHelp = ref(false);
@@ -195,7 +202,7 @@ const {
     handlePlaybackError();
   },
   onResume: (time: number): void => {
-    showResumeNotice(time);
+    showResumeNotice({ time });
   },
   getSavedTime: (): number => {
     return settingsStore.playerData.playbackTimes[currentFile.value?.path || ''] || 0;
@@ -261,53 +268,15 @@ function closeShortcutHelp(): void {
   showShortcutHelp.value = false;
 }
 
-/** 键盘操作反馈：短暂显示当前音量/倍速等状态 */
-function showActionHint(text: string): void {
-  actionHint.value = text;
-  if (hintTimer) {
-    clearTimeout(hintTimer);
-  }
-  hintTimer = setTimeout((): void => {
-    hintTimer = null;
-    actionHint.value = '';
-  }, ACTION_HINT_MS);
-}
-
-function closeResumeNotice(): void {
-  if (resumeTimer) {
-    clearTimeout(resumeTimer);
-    resumeTimer = null;
-  }
-  resumeNotice.value = null;
-}
-
-/** 断点续播提示：无操作时自动消失 */
-function showResumeNotice(time: number): void {
-  closeResumeNotice();
-  resumeNotice.value = { time };
-  resumeTimer = setTimeout(closeResumeNotice, RESUME_NOTICE_MS);
-}
-
 /** 放弃续播，从头开始 */
 function restartFromBeginning(): void {
   closeResumeNotice();
-  seekTo(0);
-  void player.value?.play().catch((): void => {});
+  replayCurrent();
 }
 
-function closeSkipNotice(): void {
-  if (skipTimer) {
-    clearTimeout(skipTimer);
-    skipTimer = null;
-  }
-  skipNotice.value = null;
-}
-
-/** 播放失败已自动跳过：提示被跳过的文件 */
+/** 播放失败已自动跳过：提示被跳过的文件（适配 onSkip 的文件名入参） */
 function handleSkip(fileName: string): void {
-  closeSkipNotice();
-  skipNotice.value = { fileName };
-  skipTimer = setTimeout(closeSkipNotice, SKIP_NOTICE_MS);
+  showSkipNotice({ fileName });
 }
 
 /** 已无文件可跳过：改用错误横幅告知，避免静默停住 */
@@ -324,6 +293,7 @@ function handleSkipExhausted(): void {
 // ---- Keyboard shortcuts (Plyr builtin keyboard disabled) ----
 usePlayerShortcuts({
   enabled: (): boolean => Boolean(currentFile.value),
+  onEscape: closeShortcutHelp,
   actions: {
     togglePlay,
     seekBy,
@@ -544,20 +514,26 @@ async function clearList(): Promise<void> {
   errorMsg.value = '';
 }
 
-async function selectDir(): Promise<void> {
-  const dir = await window.electronAPI.selectDirectory();
-  if (!dir) {
-    return;
-  }
-
-  lastFolder.value = dir;
-
+/** 扫描目录并载入播放列表；replace 为真时先清空当前列表（重新加载场景共用） */
+async function scanFolder(dir: string, replace: boolean): Promise<void> {
   const scanned = await window.electronAPI.scanPlayerFiles(dir);
   if (scanned.length === 0) {
     errorMsg.value = ERR_NO_VIDEO;
     return;
   }
+  if (replace) {
+    await resetPlayback();
+  }
   addFilesAndLoadMeta(scanned);
+}
+
+async function selectDir(): Promise<void> {
+  const dir = await window.electronAPI.selectDirectory();
+  if (!dir) {
+    return;
+  }
+  lastFolder.value = dir;
+  await scanFolder(dir, false);
 }
 
 /** 重新扫描上次记住的文件夹 */
@@ -566,13 +542,7 @@ async function rescanLastFolder(): Promise<void> {
     return;
   }
   errorMsg.value = '';
-  const scanned = await window.electronAPI.scanPlayerFiles(lastFolder.value);
-  if (scanned.length === 0) {
-    errorMsg.value = ERR_NO_VIDEO;
-    return;
-  }
-  await resetPlayback();
-  addFilesAndLoadMeta(scanned);
+  await scanFolder(lastFolder.value, true);
 }
 
 // ---- Meta loading (concurrency-limited to avoid ffprobe process storms) ----
@@ -716,11 +686,7 @@ onUnmounted(async (): Promise<void> => {
   // 清掉未触发的提示定时器，避免卸载后仍写组件状态
   closeResumeNotice();
   closeSkipNotice();
-  if (hintTimer) {
-    clearTimeout(hintTimer);
-    hintTimer = null;
-  }
-  actionHint.value = '';
+  closeActionHint();
   // 终止后台缩略图 ffmpeg，否则离开页面后源文件仍被占用
   await cancelThumbnailGeneration();
   await cleanupAllTemps();
@@ -967,6 +933,7 @@ onUnmounted(async (): Promise<void> => {
 <style>
 /* Plyr CSS variables — must be unscoped to affect Plyr's global DOM */
 :root {
+  /* Plyr 主色单一来源：其他文件只引用该变量，禁止重复字面值 */
   --plyr-color-main: hsl(220, 70%, 55%);
   --plyr-video-background: #000;
   --plyr-menu-background: hsl(var(--card));
@@ -994,5 +961,6 @@ onUnmounted(async (): Promise<void> => {
 </style>
 
 <style scoped lang="scss">
-@use './_player';
+@use './_player-stage';
+@use './_player-common';
 </style>

@@ -57,11 +57,12 @@
 }
 
 // ---- 进度条上的截图标记（圆点） ----
+// --plyr-color-main 的唯一定义处为 PlayerView.vue 非 scoped 块，此处不再重复字面值
 .plyr__progress__marker {
   position: absolute;
   width: 6px !important;
   height: 6px !important;
-  background: var(--plyr-color-main, hsl(220, 70%, 55%)) !important;
+  background: var(--plyr-color-main) !important;
   border: 2px solid hsl(var(--background));
   border-radius: 50%;
   top: 50%;

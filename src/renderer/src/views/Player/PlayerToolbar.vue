@@ -1,4 +1,4 @@
-<!-- 画面内扩展控制栏：上下曲、播放模式、标记、A-B 循环、逐帧、画中画、截图与快捷键入口 -->
+<!-- 画面内扩展控制栏：上下曲、播放模式、标记、A-B 循环、逐帧、画中画、截图与快捷键入口（键位提示派生自快捷键清单） -->
 <script setup lang="ts">
 import type { Component } from 'vue';
 import {
@@ -14,6 +14,7 @@ import {
   X
 } from 'lucide-vue-next';
 import { secondsToHMS } from '@/utils/time';
+import { PLAYER_KEY_HINTS } from '@/composables/usePlayerShortcuts';
 import type { PlayMode } from './types';
 
 defineProps<{
@@ -47,16 +48,16 @@ defineEmits<{
 <template>
   <div class="player-ext-bar">
     <!-- 文件切换 -->
-    <button @click="$emit('prev')" :disabled="!canPrev" title="上一个视频 (P)">
+    <button @click="$emit('prev')" :disabled="!canPrev" :title="`上一个视频 (${PLAYER_KEY_HINTS.prev})`">
       <SkipBack :size="14" />
     </button>
-    <button @click="$emit('next')" :disabled="!canNext" title="下一个视频 (N)">
+    <button @click="$emit('next')" :disabled="!canNext" :title="`下一个视频 (${PLAYER_KEY_HINTS.next})`">
       <SkipForward :size="14" />
     </button>
     <button
       @click="$emit('cycleMode')"
       :class="playMode !== 'sequential' ? 'is-active' : ''"
-      :title="'播放模式：' + playModeLabel + ' (R)'"
+      :title="`播放模式：${playModeLabel} (${PLAYER_KEY_HINTS.cycleMode})`"
     >
       <component :is="playModeIcon" :size="14" />
       <span class="hidden md:inline">{{ playModeLabel }}</span>
@@ -110,13 +111,13 @@ defineEmits<{
     <span class="player-ext-bar__sep" />
 
     <!-- 逐帧 / 画中画 -->
-    <button @click="$emit('stepBackward')" title="上一帧 (,)">
+    <button @click="$emit('stepBackward')" :title="`上一帧 (${PLAYER_KEY_HINTS.stepPrev})`">
       <StepBack :size="14" />
     </button>
-    <button @click="$emit('stepForward')" title="下一帧 (.)">
+    <button @click="$emit('stepForward')" :title="`下一帧 (${PLAYER_KEY_HINTS.stepNext})`">
       <StepForward :size="14" />
     </button>
-    <button @click="$emit('togglePip')" title="画中画 (I)">
+    <button @click="$emit('togglePip')" :title="`画中画 (${PLAYER_KEY_HINTS.pip})`">
       <PictureInPicture :size="14" />
     </button>
 
@@ -127,6 +128,7 @@ defineEmits<{
       <Camera :size="14" />
       <span class="hidden md:inline">截图</span>
     </button>
+    <!-- Esc 由全局快捷键系统处理，不属于按钮自身键位，故保留字面量 -->
     <button @click="$emit('openShortcuts')" title="快捷键一览 (Esc 关闭)">
       <Keyboard :size="14" />
     </button>
@@ -134,5 +136,5 @@ defineEmits<{
 </template>
 
 <style scoped lang="scss">
-@use './_player';
+@use './_player-bar';
 </style>

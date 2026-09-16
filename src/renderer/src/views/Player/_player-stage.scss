@@ -1,0 +1,94 @@
+// ============================================================
+// Player 模块 — 视频舞台、画面内提示与页面布局样式
+// Used by: PlayerView.vue
+// ============================================================
+
+// ---- 画面内提示胶囊（断点续播 / 跳过坏文件） ----
+.player-notice-stack {
+  position: absolute;
+  top: 0.75rem;
+  left: 0.75rem;
+  right: 0.75rem;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.375rem;
+  pointer-events: none;
+}
+
+.player-notice {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  max-width: 100%;
+  padding: 0.375rem 0.5rem 0.375rem 0.75rem;
+  border-radius: 9999px;
+  background: hsl(var(--background) / 0.85);
+  backdrop-filter: blur(12px);
+  border: 1px solid hsl(var(--border) / 0.7);
+  box-shadow: 0 4px 16px hsl(0, 0%, 0%, 0.25);
+  color: hsl(var(--foreground));
+  font-size: 12px;
+  pointer-events: auto;
+  animation: playerNoticeIn var(--transition-normal, 0.2s) ease-out;
+
+  &__action {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.125rem 0.5rem;
+    border-radius: 9999px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--color-accent-blue);
+    background: hsl(var(--primary) / 0.12);
+    cursor: pointer;
+    transition: background var(--transition-fast, 0.12s);
+
+    &:hover {
+      background: hsl(var(--primary) / 0.22);
+    }
+  }
+
+  &__close {
+    display: inline-flex;
+    padding: 0.125rem;
+    border-radius: 50%;
+    color: hsl(var(--muted-foreground));
+    cursor: pointer;
+    transition: color var(--transition-fast, 0.12s);
+
+    &:hover {
+      color: hsl(var(--foreground));
+    }
+  }
+}
+
+@keyframes playerNoticeIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+// ---- Responsive: small screen collapse sidebar ----
+@media (max-width: 1024px) {
+  .player-layout {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .player-sidebar {
+    order: 2;
+    max-height: 240px;
+  }
+
+  .player-main {
+    order: 1;
+  }
+}

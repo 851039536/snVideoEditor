@@ -1,10 +1,9 @@
-<!-- 快捷键帮助浮层：展示播放页全部键位，仅渲染传入数据，无业务逻辑 -->
+<!-- 快捷键帮助浮层：展示播放页全部键位，仅渲染传入数据，Esc 关闭由父级快捷键系统统一处理 -->
 <script setup lang="ts">
-import { watch, onUnmounted } from 'vue';
 import { Keyboard, X } from 'lucide-vue-next';
 import type { ShortcutGroup } from '@/composables/usePlayerShortcuts';
 
-const props = defineProps<{
+defineProps<{
   show: boolean;
   groups: ShortcutGroup[];
 }>();
@@ -12,28 +11,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   close: [];
 }>();
-
-function onEscape(e: KeyboardEvent): void {
-  if (e.key === 'Escape') {
-    emit('close');
-  }
-}
-
-// 仅面板可见时监听 Esc，关闭由父级状态决定
-watch(
-  () => props.show,
-  (val): void => {
-    if (val) {
-      window.addEventListener('keydown', onEscape);
-      return;
-    }
-    window.removeEventListener('keydown', onEscape);
-  }
-);
-
-onUnmounted((): void => {
-  window.removeEventListener('keydown', onEscape);
-});
 </script>
 
 <template>
@@ -67,7 +44,7 @@ onUnmounted((): void => {
 </template>
 
 <style scoped lang="scss">
-@use './_player';
+@use './_player-help';
 
 .shortcut-help-fade-enter-active,
 .shortcut-help-fade-leave-active {
