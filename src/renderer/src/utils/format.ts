@@ -49,6 +49,14 @@ export function toFileUrl(filePath: string): string {
 }
 
 /**
+ * Join a directory and a file name into a download output path.
+ * Backslashes in the directory are normalised to forward slashes.
+ */
+export function joinOutputPath(dir: string, fileName: string): string {
+  return dir.replace(/\\/g, '/') + '/' + fileName
+}
+
+/**
  * Sanitize a string for use as a filename:
  * - Remove illegal characters (\\ / : * ? " < > |)
  * - Replace whitespace with underscores

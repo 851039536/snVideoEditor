@@ -6,6 +6,7 @@ import {
   Download, Check, X, AlertTriangle, Clock, Trash2, RotateCcw, ListOrdered, ListChecks, Eraser, Pause, Play, FolderOpen
 } from 'lucide-vue-next'
 import { truncateUrl } from '@/utils/format'
+import { isRunningStatus, isTerminalStatus } from '@/views/Download/types'
 
 const store = useProgressStore()
 
@@ -21,14 +22,15 @@ const emit = defineEmits<{
   revealItem: [path: string]
 }>()
 
+/** 各队列状态的展示外观（是否「运行中」统一由 isRunningStatus 判定，不在此重复定义） */
 const STATUS_CONFIG = {
-  pending: { icon: Clock, class: 'text-yellow-400', bg: 'bg-yellow-400/10', label: '等待中', isActive: false },
-  downloading: { icon: Download, class: 'text-accent-blue animate-pulse', bg: 'bg-accent-blue/10', label: '下载中', isActive: true },
-  merging: { icon: Download, class: 'text-accent-blue animate-pulse', bg: 'bg-accent-blue/10', label: '合并中', isActive: true },
-  completed: { icon: Check, class: 'text-success', bg: 'bg-success/10', label: '已完成', isActive: false },
-  failed: { icon: AlertTriangle, class: 'text-danger', bg: 'bg-danger/10', label: '失败', isActive: false },
-  cancelled: { icon: X, class: 'text-text-muted', bg: 'bg-text-muted/10', label: '已取消', isActive: false },
-  paused: { icon: Pause, class: 'text-warning', bg: 'bg-warning/10', label: '已暂停', isActive: false }
+  pending: { icon: Clock, class: 'text-warning', bg: 'bg-warning/10', label: '等待中' },
+  downloading: { icon: Download, class: 'text-accent-blue animate-pulse', bg: 'bg-accent-blue/10', label: '下载中' },
+  merging: { icon: Download, class: 'text-accent-blue animate-pulse', bg: 'bg-accent-blue/10', label: '合并中' },
+  completed: { icon: Check, class: 'text-success', bg: 'bg-success/10', label: '已完成' },
+  failed: { icon: AlertTriangle, class: 'text-danger', bg: 'bg-danger/10', label: '失败' },
+  cancelled: { icon: X, class: 'text-text-muted', bg: 'bg-text-muted/10', label: '已取消' },
+  paused: { icon: Pause, class: 'text-warning', bg: 'bg-warning/10', label: '已暂停' }
 } as const
 
 const statusCounts = computed(() => {
@@ -44,18 +46,10 @@ const statusCounts = computed(() => {
 })
 
 // 是否存在终态项（完成/失败/取消），用于显示批量清空按钮
-const hasTerminalItems = computed((): boolean => {
-  return store.queueItems.some(
-    (i) => i.status === 'completed' || i.status === 'failed' || i.status === 'cancelled'
-  )
-})
+const hasTerminalItems = computed((): boolean => store.queueItems.some((i) => isTerminalStatus(i.status)))
 
 // 队列全部到达终态（完成/失败/取消）时显示“全部处理完”图标
-const allSettled = computed((): boolean =>
-  store.queueItems.every(
-    (i) => i.status === 'completed' || i.status === 'failed' || i.status === 'cancelled'
-  )
-)
+const allSettled = computed((): boolean => store.queueItems.every((i) => isTerminalStatus(i.status)))
 </script>
 
 <template>
@@ -69,7 +63,7 @@ const allSettled = computed((): boolean =>
         </h3>
         <div class="flex items-center gap-2 text-xs text-text-muted ml-2">
           <span v-if="statusCounts.pending > 0" class="flex items-center gap-1">
-            <span class="w-1.5 h-1.5 rounded-full bg-yellow-400" />
+            <span class="w-1.5 h-1.5 rounded-full bg-warning" />
             等待 {{ statusCounts.pending }}
           </span>
           <span v-if="statusCounts.paused > 0" class="flex items-center gap-1">
@@ -114,7 +108,7 @@ const allSettled = computed((): boolean =>
         :key="item.id"
         class="queue-item p-3 rounded-lg border transition-all duration-200"
         :class="{
-          'border-accent-blue/30 bg-accent-blue/5': STATUS_CONFIG[item.status].isActive,
+          'border-accent-blue/30 bg-accent-blue/5': isRunningStatus(item.status),
           'border-bg-tertiary bg-bg-secondary/50': item.status === 'pending',
           'border-warning/30 bg-warning/5': item.status === 'paused',
           'border-bg-tertiary bg-bg-secondary/30 opacity-70': item.status === 'completed',
@@ -146,7 +140,7 @@ const allSettled = computed((): boolean =>
                 :class="[
                   STATUS_CONFIG[item.status].bg,
                   STATUS_CONFIG[item.status].class,
-                  { 'animate-pulse': STATUS_CONFIG[item.status].isActive }
+                  { 'animate-pulse': isRunningStatus(item.status) }
                 ]"
               >
                 {{ STATUS_CONFIG[item.status].label }}
@@ -161,20 +155,20 @@ const allSettled = computed((): boolean =>
             >缓存: {{ item.cacheDir }}</p>
 
             <!-- Progress bar (for downloading, merging or paused) -->
-            <div v-if="STATUS_CONFIG[item.status].isActive || item.status === 'paused'" class="relative h-1.5 bg-bg-tertiary rounded-full overflow-hidden mb-1">
+            <div v-if="isRunningStatus(item.status) || item.status === 'paused'" class="relative h-1.5 bg-bg-tertiary rounded-full overflow-hidden mb-1">
               <div
                 class="absolute top-0 left-0 h-full rounded-full transition-all duration-300"
                 :class="item.status === 'paused' ? 'bg-warning' : 'bg-gradient-to-r from-accent-blue to-accent-purple'"
                 :style="{ width: `${item.progress.percent}%` }"
               >
-                <div v-if="STATUS_CONFIG[item.status].isActive" class="absolute inset-0 bg-gradient-to-r from-transparent via-white/10 to-transparent animate-shimmer" />
+                <div v-if="isRunningStatus(item.status)" class="absolute inset-0 bg-gradient-to-r from-transparent via-white/10 to-transparent animate-shimmer" />
               </div>
             </div>
 
             <!-- Progress text -->
             <div class="flex items-center gap-3 text-[10px] text-text-muted">
-              <span v-if="STATUS_CONFIG[item.status].isActive || item.status === 'paused'">{{ item.progress.percent }}%</span>
-              <span v-if="STATUS_CONFIG[item.status].isActive && item.progress.speed">{{ item.progress.speed }}</span>
+              <span v-if="isRunningStatus(item.status) || item.status === 'paused'">{{ item.progress.percent }}%</span>
+              <span v-if="isRunningStatus(item.status) && item.progress.speed">{{ item.progress.speed }}</span>
               <span v-if="item.status === 'failed' && item.error" class="text-danger truncate" :title="item.error">
                 {{ item.error.slice(0, 60) }}{{ item.error.length > 60 ? '...' : '' }}
               </span>
@@ -217,7 +211,7 @@ const allSettled = computed((): boolean =>
               <Play :size="13" />
             </button>
             <button
-              v-if="STATUS_CONFIG[item.status].isActive || item.status === 'paused'"
+              v-if="isRunningStatus(item.status) || item.status === 'paused'"
               @click="emit('cancel', item.id)"
               class="p-1.5 rounded-md hover:bg-danger/20 text-text-muted hover:text-danger transition-colors"
               title="取消下载"
@@ -233,7 +227,7 @@ const allSettled = computed((): boolean =>
               <RotateCcw :size="13" />
             </button>
             <button
-              v-if="!STATUS_CONFIG[item.status].isActive"
+              v-if="!isRunningStatus(item.status)"
               @click="emit('remove', item.id)"
               class="p-1.5 rounded-md hover:bg-danger/20 text-text-muted hover:text-danger transition-colors"
               :title="item.status === 'pending' ? '移除' : '从队列移除'"
@@ -247,15 +241,6 @@ const allSettled = computed((): boolean =>
   </div>
 </template>
 
-<style scoped>
-.custom-scrollbar::-webkit-scrollbar {
-  width: 4px;
-}
-.custom-scrollbar::-webkit-scrollbar-track {
-  background: transparent;
-}
-.custom-scrollbar::-webkit-scrollbar-thumb {
-  background: hsl(var(--border));
-  border-radius: 2px;
-}
+<style scoped lang="scss">
+@use '../../assets/styles/scrollbar';
 </style>

@@ -162,7 +162,7 @@ async function selectPlayerFiles(): Promise<string[]> {
     </button>
 
     <!-- File List -->
-    <div v-if="files.length > 0" class="glass-card max-h-[calc(100vh-360px)] overflow-y-auto playlist-scroll p-3">
+    <div v-if="files.length > 0" class="glass-card max-h-[calc(100vh-360px)] overflow-y-auto custom-scrollbar p-3">
       <div class="flex items-center justify-between mb-2">
         <h3 class="text-xs font-semibold text-text-secondary uppercase tracking-wider">
           播放列表（{{ files.length }}）
@@ -281,4 +281,5 @@ async function selectPlayerFiles(): Promise<string[]> {
 <style scoped lang="scss">
 @use './_player-playlist';
 @use './_player-common';
+@use '../../assets/styles/scrollbar';
 </style>

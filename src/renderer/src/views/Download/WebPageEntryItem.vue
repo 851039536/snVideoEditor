@@ -6,8 +6,9 @@ import { truncateUrl } from '@/utils/format';
 import { isValidUrl } from '@/utils/url';
 import { useWebPathsStore } from '@/stores/webPaths';
 import { webPageParseKey } from '@/views/Download/useWebPageParse';
-import type { WebPageEntry, WebPageStatus } from '@/views/Download/types';
-import type { RawCookie } from '@/types/file';
+import { useAutoDismissNotice } from '@/composables/useAutoDismissNotice';
+import { DUPLICATE_URL_HINT, M3U8_NOT_FOUND_HINT } from '@/views/Download/types';
+import type { UseLinkPayload, WebPageEntry, WebPageStatus } from '@/views/Download/types';
 
 const props = defineProps<{
   /** 网页路径条目 */
@@ -17,7 +18,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  'use-link': [payload: { url: string; pageUrl: string; pageTitle: string; cookies: RawCookie[] }];
+  'use-link': [payload: UseLinkPayload];
 }>();
 
 // 注入父级（DownloadView）共享的解析状态：useWebPageParse 每次调用新建状态（非单例），
@@ -41,7 +42,7 @@ const webPathsStore = useWebPathsStore();
 // ─── 下载状态 badge 配置 ─────────────────────────────────────────────────────
 
 const STATUS_CONFIG: Record<WebPageStatus, { label: string; cls: string }> = {
-  pending: { label: '待下载', cls: 'text-yellow-400 bg-yellow-400/10' },
+  pending: { label: '待下载', cls: 'text-warning bg-warning/10' },
   downloaded: { label: '已下载', cls: 'text-success bg-success/10' }
 };
 
@@ -79,8 +80,8 @@ async function saveEdit(): Promise<void> {
     return;
   }
   // 去重校验：排除自身后检查是否与其他条目重复
-  if (webPathsStore.entries.some((e) => e.id !== props.entry.id && e.url === url)) {
-    editHint.value = '该网页路径已存在';
+  if (webPathsStore.isDuplicateUrl(url, props.entry.id)) {
+    editHint.value = DUPLICATE_URL_HINT;
     return;
   }
   // URL 变化后旧解析结果已失效，一并清理（状态重置由 store.update 负责）
@@ -98,20 +99,16 @@ function cancelEdit(): void {
 
 // ─── 复制链接 ────────────────────────────────────────────────────────────────
 
+/** 复制成功反馈展示时长 */
+const COPIED_FEEDBACK_MS = 1500;
 /** 是否刚复制成功（用于短暂显示反馈） */
-const copied = ref(false);
-let copiedTimer: ReturnType<typeof setTimeout> | null = null;
+const { value: copied, show: markCopied, hide: resetCopied } =
+  useAutoDismissNotice<boolean>(COPIED_FEEDBACK_MS);
 
 async function copyUrl(): Promise<void> {
   try {
     await navigator.clipboard.writeText(props.entry.url);
-    copied.value = true;
-    if (copiedTimer) {
-      clearTimeout(copiedTimer);
-    }
-    copiedTimer = setTimeout((): void => {
-      copied.value = false;
-    }, 1500);
+    markCopied(true);
   } catch {
     /* 剪贴板不可用时静默失败 */
   }
@@ -119,9 +116,7 @@ async function copyUrl(): Promise<void> {
 
 // 组件卸载时清理复制反馈定时器，避免泄漏
 onUnmounted(() => {
-  if (copiedTimer) {
-    clearTimeout(copiedTimer);
-  }
+  resetCopied();
 });
 
 // ─── 解析 ────────────────────────────────────────────────────────────────────
@@ -301,7 +296,7 @@ async function enqueueEntry(): Promise<void> {
       v-if="parseStates[entry.id]?.status === 'done' && parseStates[entry.id].links.length === 0"
       class="text-xs text-text-muted mt-2"
     >
-      未提取到 m3u8 链接。可在浏览器中打开页面，按 F12 → Network → 筛选 m3u8 查找真实播放地址。
+      未提取到 m3u8 链接。可{{ M3U8_NOT_FOUND_HINT }}
     </p>
 
     <!-- 解析结果：链接勾选列表（可关闭） -->
@@ -373,3 +368,7 @@ async function enqueueEntry(): Promise<void> {
     </div>
   </div>
 </template>
+
+<style scoped lang="scss">
+@use '../../assets/styles/scrollbar';
+</style>

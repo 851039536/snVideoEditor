@@ -1,0 +1,21 @@
+// ============================================================
+// 细滚动条共享样式（下划线前缀 = SCSS partial）
+// Used by: Download 模块（DownloadQueue / WebPagePanel / WebPageEntryItem）、PlaylistPanel
+// 用法：在组件 <style scoped lang="scss"> 内以 @use 引入，生成各自作用域的副本
+// ============================================================
+
+// ---- 内嵌列表容器的 4px 细滚动条 ----
+.custom-scrollbar {
+  &::-webkit-scrollbar {
+    width: 4px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background: hsl(var(--border));
+    border-radius: 2px;
+  }
+}

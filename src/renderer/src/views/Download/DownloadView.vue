@@ -20,14 +20,16 @@ import DownloadQueue from '@/views/Download/DownloadQueue.vue';
 import WebPagePanel from '@/views/Download/WebPagePanel.vue';
 import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
-import { getDirName, formatSize, todayDateStr } from '@/utils/format';
-import { buildCookieHeader } from '@/utils/cookies';
-import { isValidUrl, buildOriginHeaders, DEFAULT_UA } from '@/utils/url';
-import { confirmIfDownloadDuplicate } from '@/utils/download';
+import { formatSize, todayDateStr } from '@/utils/format';
+import { isValidUrl, buildOriginHeaders, DEFAULT_UA, applyCookieHeader } from '@/utils/url';
+import { confirmIfDownloadDuplicate, openContainingFolder } from '@/utils/download';
 import { useWebPageParse, webPageParseKey } from '@/views/Download/useWebPageParse';
 import { useQualityVariants } from '@/views/Download/useQualityVariants';
 import { useOutputTarget } from '@/views/Download/useOutputTarget';
 import { useDownloadQueueSync } from '@/views/Download/useDownloadQueueSync';
+import { isActiveStatus, isRunningStatus, M3U8_NOT_FOUND_HINT } from '@/views/Download/types';
+import type { UseLinkPayload } from '@/views/Download/types';
+import { useAutoDismissNotice } from '@/composables/useAutoDismissNotice';
 import type { RawCookie } from '@/types/file';
 
 const progressStore = useProgressStore();
@@ -51,12 +53,7 @@ const rawCookies = ref<RawCookie[]>([]);
 
 /** Update the Cookie request header based on a target URL. */
 function syncCookiesForUrl(url: string): void {
-  const cookieStr = buildCookieHeader(url, rawCookies.value);
-  if (cookieStr) {
-    headers['Cookie'] = cookieStr;
-  } else {
-    delete headers['Cookie'];
-  }
+  applyCookieHeader(headers, url, rawCookies.value);
 }
 
 // ─── Headers (auto-managed, not shown in UI) ──────────────────────────────────
@@ -94,11 +91,7 @@ const {
 const historyJsonPath = ref('');
 
 async function openHistoryFolder(): Promise<void> {
-  if (!historyJsonPath.value) {
-    return;
-  }
-  const dir = getDirName(historyJsonPath.value);
-  await window.electronAPI.openFolder(dir);
+  await openContainingFolder(historyJsonPath.value);
 }
 
 /** 快速选目录包装：无法获取系统路径时给出错误提示 */
@@ -194,15 +187,13 @@ const canStart = computed((): boolean => {
   return effectiveUrl.value.length > 0 && outputDir.value.length > 0 && fileName.value.trim().length > 0;
 });
 
-// Whether the queue has any active items (pending, downloading, or paused)
+// Whether the queue has any active items (pending, downloading, merging, or paused)
 const hasActiveQueue = computed((): boolean => {
-  return progressStore.queueItems.some(
-    (i) => i.status === 'pending' || i.status === 'downloading' || i.status === 'merging' || i.status === 'paused'
-  );
+  return progressStore.queueItems.some((i) => isActiveStatus(i.status));
 });
 
 const downloadingCount = computed((): number => {
-  return progressStore.queueItems.filter((i) => i.status === 'downloading' || i.status === 'merging').length;
+  return progressStore.queueItems.filter((i) => isRunningStatus(i.status)).length;
 });
 
 const isInputUrlValid = computed(() => isValidUrl(m3u8Url.value));
@@ -258,7 +249,7 @@ async function fetchM3u8FromPage(): Promise<void> {
     fetchedUrls.value = result.m3u8Urls;
 
     if (result.m3u8Urls.length === 0) {
-      hintMsg.value = `未能从页面 "${result.pageTitle}" 中提取到 m3u8 地址。请尝试直接在浏览器中打开页面，按 F12 → Network → 筛选 m3u8 查找真实播放地址。`;
+      hintMsg.value = `未能从页面 "${result.pageTitle}" 中提取到 m3u8 地址。请尝试直接${M3U8_NOT_FOUND_HINT}`;
       showFetchedUrls.value = false;
     } else {
       showFetchedUrls.value = true;
@@ -288,12 +279,7 @@ async function selectFetchedUrl(url: string): Promise<void> {
 }
 
 /** 网页路径面板选用链接：回填主输入框并接管其页面上下文（Cookie/Referer/标题） */
-function handleUseLink(payload: {
-  url: string;
-  pageUrl: string;
-  pageTitle: string;
-  cookies: RawCookie[];
-}): void {
+function handleUseLink(payload: UseLinkPayload): void {
   rawCookies.value = payload.cookies;
   fetchedTitle.value = payload.pageTitle;
   fetchedUrls.value = [payload.url]; // 使 m3u8Url watch 不清空 fetchedTitle
@@ -305,8 +291,13 @@ function handleUseLink(payload: {
 
 // ─── Download enqueue ────────────────────────────────────────────────────────
 
-const justEnqueued = ref(false);
-let justEnqueuedTimer: ReturnType<typeof setTimeout> | null = null;
+/** 入队成功反馈展示时长 */
+const JUST_ENQUEUED_MS = 1800;
+const {
+  value: justEnqueued,
+  show: markJustEnqueued,
+  hide: resetJustEnqueued
+} = useAutoDismissNotice<boolean>(JUST_ENQUEUED_MS);
 const isEnqueueing = ref(false); // 幂等保护：防止快速双击重复入队
 
 async function enqueueDownload(): Promise<void> {
@@ -348,13 +339,7 @@ async function enqueueDownload(): Promise<void> {
       fileName: enqueuedName
     });
     prepareNextFileName(enqueuedName);
-    justEnqueued.value = true;
-    if (justEnqueuedTimer) {
-      clearTimeout(justEnqueuedTimer);
-    }
-    justEnqueuedTimer = setTimeout(() => {
-      justEnqueued.value = false;
-    }, 1800);
+    markJustEnqueued(true);
   } catch (e) {
     errorMsg.value = e instanceof Error ? e.message : String(e);
   } finally {
@@ -413,9 +398,7 @@ watch(outputDir, (dir): void => {
 });
 
 onUnmounted(() => {
-  if (justEnqueuedTimer) {
-    clearTimeout(justEnqueuedTimer);
-  }
+  resetJustEnqueued();
   if (variantFetchTimer) {
     clearTimeout(variantFetchTimer);
   }
@@ -498,11 +481,11 @@ onUnmounted(() => {
           <!-- Quality Selector -->
           <div
             v-if="showQualitySelector && variants.length > 0"
-            class="mt-3 p-3 rounded-lg bg-green-500/10 border border-green-500/30"
+            class="mt-3 p-3 rounded-lg bg-success/10 border border-success/30"
           >
             <div class="flex items-center gap-1.5 mb-2">
-              <MonitorPlay :size="14" class="text-green-400" />
-              <span class="text-sm font-semibold text-green-400">清晰度 ({{ variants.length }} 个可选)</span>
+              <MonitorPlay :size="14" class="text-success" />
+              <span class="text-sm font-semibold text-success">清晰度 ({{ variants.length }} 个可选)</span>
               <span class="text-xs text-text-muted ml-auto">默认 480p</span>
             </div>
             <div class="flex gap-1.5 flex-wrap">
@@ -513,8 +496,8 @@ onUnmounted(() => {
                 class="px-2.5 py-1.5 text-xs rounded-md transition-colors"
                 :class="
                   selectedVariantIndex === idx
-                    ? 'bg-green-500 text-white font-semibold'
-                    : 'bg-bg-tertiary text-text-secondary hover:bg-green-500/20'
+                    ? 'bg-success text-white font-semibold'
+                    : 'bg-bg-tertiary text-text-secondary hover:bg-success/20'
                 "
               >
                 {{ v.label }}
@@ -533,8 +516,8 @@ onUnmounted(() => {
       <!-- Right: Output & Controls -->
       <div class="space-y-3">
         <!-- Hint -->
-        <div v-if="hintMsg" class="glass-card p-3 border border-yellow-500/30 bg-yellow-500/5">
-          <p class="text-xs text-yellow-400 flex items-start gap-1.5">
+        <div v-if="hintMsg" class="glass-card p-3 border border-warning/30 bg-warning/5">
+          <p class="text-xs text-warning flex items-start gap-1.5">
             <AlertTriangle :size="14" class="flex-shrink-0 mt-0.5" />
             <span>{{ hintMsg }}</span>
           </p>

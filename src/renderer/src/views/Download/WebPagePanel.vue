@@ -3,11 +3,11 @@
 import { computed, onMounted, ref } from 'vue';
 import { FolderInput, FolderOpen, Plus, Save } from 'lucide-vue-next';
 import { useWebPathsStore } from '@/stores/webPaths';
-import { getDirName } from '@/utils/format';
 import { isValidUrl } from '@/utils/url';
+import { openContainingFolder } from '@/utils/download';
 import WebPageEntryItem from '@/views/Download/WebPageEntryItem.vue';
-import type { WebPageEntry } from '@/views/Download/types';
-import type { RawCookie } from '@/types/file';
+import { DUPLICATE_URL_HINT } from '@/views/Download/types';
+import type { UseLinkPayload, WebPageEntry } from '@/views/Download/types';
 
 defineProps<{
   /** 下载输出目录（为空时禁用批量入队） */
@@ -15,7 +15,7 @@ defineProps<{
 }>();
 
 const emit = defineEmits<{
-  'use-link': [payload: { url: string; pageUrl: string; pageTitle: string; cookies: RawCookie[] }];
+  'use-link': [payload: UseLinkPayload];
 }>();
 
 const webPathsStore = useWebPathsStore();
@@ -68,8 +68,7 @@ async function restorePaths(): Promise<void> {
 /** 打开 JSON 文件所在文件夹，方便直接查看编辑 */
 async function openPathsFolder(): Promise<void> {
   const filePath = pathsFilePath.value || (await window.electronAPI.getWebPagePathsFile());
-  const dir = getDirName(filePath);
-  await window.electronAPI.openFolder(dir);
+  await openContainingFolder(filePath);
 }
 
 // 每次挂载重新加载 JSON 文件，可捡起用户手动编辑的改动
@@ -94,8 +93,8 @@ async function addPath(): Promise<void> {
   if (!isValidUrl(url)) {
     return;
   }
-  if (webPathsStore.entries.some((e) => e.url === url)) {
-    addHint.value = '该网页路径已存在';
+  if (webPathsStore.isDuplicateUrl(url)) {
+    addHint.value = DUPLICATE_URL_HINT;
     return;
   }
   await webPathsStore.add(url);
@@ -106,7 +105,7 @@ async function addPath(): Promise<void> {
 // ─── 事件透传 ────────────────────────────────────────────────────────────────
 
 /** 透传子组件「使用链接」事件给 DownloadView */
-function forwardUseLink(payload: { url: string; pageUrl: string; pageTitle: string; cookies: RawCookie[] }): void {
+function forwardUseLink(payload: UseLinkPayload): void {
   emit('use-link', payload);
 }
 </script>
@@ -179,8 +178,8 @@ function forwardUseLink(payload: { url: string; pageUrl: string; pageTitle: stri
       <!-- 待下载分组 -->
       <div v-if="pendingEntries.length > 0">
         <div class="flex items-center gap-1.5 mb-1.5">
-          <span class="w-2 h-2 rounded-full bg-yellow-400"></span>
-          <span class="text-xs font-semibold text-yellow-400">待下载 ({{ pendingEntries.length }})</span>
+          <span class="w-2 h-2 rounded-full bg-warning"></span>
+          <span class="text-xs font-semibold text-warning">待下载 ({{ pendingEntries.length }})</span>
         </div>
         <div class="space-y-2">
           <WebPageEntryItem
@@ -215,3 +214,7 @@ function forwardUseLink(payload: { url: string; pageUrl: string; pageTitle: stri
     <p v-else class="text-xs text-text-muted mt-3">暂无网页路径，添加后可一键解析提取播放链接。</p>
   </div>
 </template>
+
+<style scoped lang="scss">
+@use '../../assets/styles/scrollbar';
+</style>

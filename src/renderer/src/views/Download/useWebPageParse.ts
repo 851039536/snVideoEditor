@@ -1,9 +1,8 @@
 // 网页路径解析与勾选入队逻辑
 import { computed, reactive, ref } from 'vue';
 import type { ComputedRef, InjectionKey, Ref } from 'vue';
-import { sanitizeFileName, todayDateStr } from '@/utils/format';
-import { buildCookieHeader } from '@/utils/cookies';
-import { buildOriginHeaders, DEFAULT_UA } from '@/utils/url';
+import { joinOutputPath, sanitizeFileName, todayDateStr } from '@/utils/format';
+import { buildDownloadHeaders } from '@/utils/url';
 import { confirmDownloadDuplicatesBatch } from '@/utils/download';
 import type { WebPageEntry, WebPageParseState } from '@/views/Download/types';
 
@@ -104,17 +103,6 @@ export function useWebPageParse(): UseWebPageParseReturn {
     }
   }
 
-  /** 按条目自身的页面上下文构建请求头（不依赖视图全局 headers，避免多路径互相污染） */
-  function buildHeadersForLink(state: WebPageParseState, linkUrl: string): Record<string, string> {
-    const headers: Record<string, string> = { 'User-Agent': DEFAULT_UA };
-    Object.assign(headers, buildOriginHeaders(state.pageUrl));
-    const cookieStr = buildCookieHeader(linkUrl, state.cookies);
-    if (cookieStr) {
-      headers['Cookie'] = cookieStr;
-    }
-    return headers;
-  }
-
   /** 按序号生成下载文件名：多链接时追加序号避免同页重名 */
   function buildFileName(baseName: string, index: number, total: number, dateStr: string): string {
     return total > 1 ? `${baseName}_${index + 1}_${dateStr}.mp4` : `${baseName}_${dateStr}.mp4`;
@@ -146,8 +134,8 @@ export function useWebPageParse(): UseWebPageParseReturn {
         try {
           await window.electronAPI.enqueueDownload({
             url: link.url,
-            output: outputDir.replace(/\\/g, '/') + '/' + fileName,
-            headers: buildHeadersForLink(state, link.url),
+            output: joinOutputPath(outputDir, fileName),
+            headers: buildDownloadHeaders(state.pageUrl, link.url, state.cookies),
             fileName
           });
           link.selected = false; // 入队成功后取消勾选，防止重复批量入队

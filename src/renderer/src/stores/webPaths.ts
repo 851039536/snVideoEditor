@@ -54,6 +54,11 @@ export const useWebPathsStore = defineStore('webPaths', () => {
     }
   }
 
+  /** 判断是否已存在同 URL 条目（可排除指定 id，供行内编辑排除自身） */
+  function isDuplicateUrl(url: string, exceptId?: string): boolean {
+    return entries.value.some((e) => e.id !== exceptId && e.url === url)
+  }
+
   /** 删除条目 */
   async function remove(id: string): Promise<void> {
     entries.value = entries.value.filter((e) => e.id !== id)
@@ -99,6 +104,7 @@ export const useWebPathsStore = defineStore('webPaths', () => {
     init,
     add,
     update,
+    isDuplicateUrl,
     remove,
     setStatus,
     toggleStatus,

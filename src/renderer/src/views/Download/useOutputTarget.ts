@@ -1,7 +1,7 @@
 // 下载输出目标管理：目录选择与文件名自动生成
 import { computed, ref } from 'vue';
 import type { Ref } from 'vue';
-import { todayDateStr, sanitizeFileName } from '@/utils/format';
+import { joinOutputPath, todayDateStr, sanitizeFileName } from '@/utils/format';
 
 export function useOutputTarget(m3u8Url: Ref<string>, fetchedTitle: Ref<string>) {
   const commonPaths = ref<{ desktop: string; downloads: string }>({ desktop: '', downloads: '' });
@@ -36,7 +36,7 @@ export function useOutputTarget(m3u8Url: Ref<string>, fetchedTitle: Ref<string>)
     if (!outputDir.value || !fileName.value) {
       return '';
     }
-    return outputDir.value.replace(/\\/g, '/') + '/' + fileName.value;
+    return joinOutputPath(outputDir.value, fileName.value);
   });
 
   /** 拉取桌面/下载等系统常用目录 */

@@ -1,4 +1,13 @@
-// 下载通用工具：下载历史查重与重复下载确认
+// 下载通用工具：下载历史查重、重复下载确认与所在文件夹打开
+import { getDirName } from './format';
+
+/** 打开指定文件所在文件夹（路径为空时不做任何操作） */
+export async function openContainingFolder(filePath: string): Promise<void> {
+  if (!filePath) {
+    return;
+  }
+  await window.electronAPI.openFolder(getDirName(filePath));
+}
 
 /**
  * 下载前查重：若目标文件名已存在于下载历史，弹窗询问是否重复下载。
