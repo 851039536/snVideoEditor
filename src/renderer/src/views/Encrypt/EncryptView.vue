@@ -4,6 +4,7 @@ import { ref, computed, watch, nextTick, onMounted, onUnmounted, toRef } from 'v
 import { Shield, Lock, Unlock, Folder, Play, Pause, X, FileVideo, FolderOpen, Key, Copy, Check } from 'lucide-vue-next'
 import FileDropZone from '@/components/FileDropZone.vue'
 import ProgressPanel from '@/components/ProgressPanel.vue'
+import BasePageHeader from '@/components/BasePageHeader.vue'
 import { useProgressStore } from '@/stores/progress'
 import { useToolSettingsStore } from '@/stores/toolSettings'
 import { useVideoPlayer } from '@/composables/useVideoPlayer'
@@ -274,15 +275,11 @@ onUnmounted(() => {
 <template>
   <div class="page-container">
     <!-- Header -->
-    <header class="mb-6">
-      <div class="flex items-center gap-3 mb-2">
-        <div class="w-10 h-10 rounded-lg bg-gradient-to-br from-emerald-500/20 to-teal-500/20 flex items-center justify-center">
-          <Shield :size="20" class="text-success" />
-        </div>
-        <h1 class="text-2xl font-bold text-text-primary">视频加密与解密</h1>
-      </div>
-      <p class="text-text-secondary text-sm">AES-256-CTR 加密，流式处理大文件无压力</p>
-    </header>
+    <BasePageHeader
+      path="/encrypt"
+      title="视频加密与解密"
+      subtitle="AES-256-CTR 加密，流式处理大文件无压力"
+    />
 
     <!-- Mode Tabs -->
     <div class="flex gap-1 mb-6 p-1 rounded-lg bg-bg-tertiary w-fit">

@@ -4,6 +4,7 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { Image, Folder, X, Zap } from 'lucide-vue-next'
 import FileDropZone from '@/components/FileDropZone.vue'
 import ProgressPanel from '@/components/ProgressPanel.vue'
+import BasePageHeader from '@/components/BasePageHeader.vue'
 import GifTrimCard from './GifTrimCard.vue'
 import { useProgressStore } from '@/stores/progress'
 import { useSettingsStore } from '@/stores/settings'
@@ -161,15 +162,11 @@ onUnmounted(() => {
 <template>
   <div class="page-container">
     <!-- 头部 -->
-    <header class="mb-6">
-      <div class="flex items-center gap-3 mb-2">
-        <div class="w-10 h-10 rounded-lg bg-gradient-to-br from-orange-500/20 to-yellow-500/20 flex items-center justify-center">
-          <Image :size="20" class="text-warning" />
-        </div>
-        <h1 class="text-2xl font-bold text-text-primary">视频转GIF</h1>
-      </div>
-      <p class="text-text-secondary text-sm">将视频片段转换为高质量 GIF 动图，双通道调色板优化</p>
-    </header>
+    <BasePageHeader
+      path="/gif"
+      title="视频转GIF"
+      subtitle="将视频片段转换为高质量 GIF 动图，双通道调色板优化"
+    />
 
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
       <!-- 左侧：文件列表 -->

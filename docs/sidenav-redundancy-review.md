@@ -2,7 +2,7 @@
 
 > 范围：`src/renderer/src/components/SideNav.vue`（164 行）及其直接依赖——`App.vue`（布局宿主）、`components/TitleBar.vue`、`views/Home/HomeView.vue`、`config/features.ts`、`stores/settings.ts`、`utils/localStorage.ts`、`assets/styles/global.scss`、`src/main/index.ts`（窗口尺寸）
 > 基线：当前工作区（`HEAD` = `6a06b24`，SideNav 与 HEAD 无差异）
-> **性质：审查报告 + 按第六节批次 1~4 已实施（批次 5 按结论保持触发式；`P1` hover 交互模型未动，需产品决策）**
+> **性质：审查报告 + 第六节批次 1~5 已全部实施（2026-10-18；批次 5 经用户明确授权一次性完成）；`P1` hover 交互模型未动，需产品决策**
 > 证据来源：逐文件行号核对 + 全仓 grep 交叉验证 + `node_modules` 版本实查（vue-router **4.6.4**、lucide-vue-next **0.378.0**、tailwindcss 3.4）
 
 ## 一、结论摘要
@@ -157,7 +157,7 @@
 **建议**：抽 `components/BasePageHeader.vue`，props `{ path, title, subtitle?, size? }`，内部按 `path` 从 `FEATURE_CONFIG` 查 `icon/color/gradient`。
 - **⛔ 不把 `title` 并入 config**：侧栏短标签与页面长标题是**语义不同**的两层信息，强行统一会破坏信息层级并让接口膨胀到 8 字段。即「合并该相同的数据，保留故意不同的文案」。
 - 两种页头尺寸（`w-9/text-xl` 用于 SplitMerge/AudioSplit/Player；`w-10/text-2xl` 用于其余 7 个）用 `size` prop 承载。
-- **⚠️ 执行策略**：**不得一次性改 10 个文件**（违反 AGENTS.md:179 禁止主动纯重构）。改到哪个页面就把它的页头换掉——触发式渐进。
+- **✅ 执行策略（已获用户授权，2026-10-18 一次性完成）**：本项原按「禁止主动发起纯重构」定为触发式，经用户明确指示后改为一次性替换 10 个视图。执行结果见第八节。
 
 ### 4.4 `path` 双处枚举（config / router）—— ⛔ 不该合并
 
@@ -198,13 +198,13 @@
 | **清理 `loadSidebarCollapsed` 等薄壳** | 该文件既定 idiom，净收益为负（4.5） |
 | **抽底部两个图标按钮为子组件** | 仅 2 处，未达 Rule of Three（T4） |
 | **统一 favicon `logo.svg`** | 静态资产无法复用组件，且图形不同源（4.2） |
-| **一次性改 10 个视图页头** | 违反「禁止主动发起纯重构」，应触发式（4.3） |
+| **一次性改 10 个视图页头** | 原为避免「主动发起纯重构」而定为触发式；**已获用户明确指示后一次性完成**（见 4.3 / 8.1），不再是禁止项 |
 | **`features.ts:22` 的 dead gradient** | 该条 `{'/'}` 的 `gradient` 永不渲染（`HomeView.vue:8` 过滤掉 `/`，`SideNav` 不消费 gradient）。本次已在 4.2 抽取后保留（`HomeView` 仍消费其它条目的 gradient），该单条死值待后续搭车删 |
 
 ## 六、分批实施顺序
 
 > 原则：**每批可独立提交/回归/回滚，单批 ≤3 文件；不把「等价收敛」与「行为/视觉变更」混在同一批。**
-> **状态：第 1~4 批已实施（2026-10-18）；第 5 批按结论保持「触发式」，不一次性改 10 个文件。**
+> **状态：第 1~5 批已全部实施（2026-10-18）。** 第 5 批原按「禁止主动发起纯重构」定为触发式，经用户明确指示后改为一次性替换 10 个视图页头。
 
 | 批次 | 内容 | 文件 | 回归要点 | 预估 | 状态 |
 | --- | --- | --- | --- | --- | --- |
@@ -212,7 +212,7 @@
 | **第 2 批（样式分离，视觉零变化）** | C1 把 44 行**逐字迁移**到新建 `assets/styles/_sidenav.scss`；`<style>` 改 `<style scoped lang="scss">` + **首行** `@use`；同时落地 C2（partial 内 `--sidebar-w` 组件级变量） | `SideNav.vue` + 新建 `_sidenav.scss`（2 文件） | DevTools 逐条比对 computed `width`（175/56）、`max-width`、过渡时长。**必须保持规则顺序**：`.nav-logo .nav-text` 在 `.nav-collapsed .nav-text` 之前（同特异性，靠顺序生效） | +44 / −44 行移动 | ✅ 已实施 |
 | **第 3 批（缺陷修复，有可见变化）** | 列表容器改 `overflow-y-auto overflow-x-hidden`（Z6，11 项时不出现滚动条）+ `title` 判据改 `isExpanded`（T2）+ T1 改对象语法 `:class="{ 'nav-collapsed': !isExpanded }"` | `SideNav.vue`（1 文件） | 悬停展开时 tooltip 不再盖标签；窗口调到 640 高无滚动条；临时加第 12 项验证出现滚动而非裁剪 | ~5 行 | ✅ 已实施 |
 | **第 4 批（跨文件数据源）** | 新增 `config/app.ts`（APP_NAME）替换 4 处渲染层 + 抽 `components/BaseBrandMark.vue` 收敛 3 套 Logo | `config/app.ts`(新)、`BaseBrandMark.vue`(新)、`SideNav.vue`、`TitleBar.vue`、`HomeView.vue` | 侧栏/标题栏/首页三处品牌名与 Logo 尺寸、圆角、渐变一致 | +2 文件，净 −5 行 | ✅ 已实施 |
-| **第 5 批（触发式，长期）** | `BasePageHeader.vue` 渐进替换 10 个视图页头（消除 5 处已存在漂移） | 按需逐个视图 | 每页页头 icon/color/gradient 与 `FEATURE_CONFIG` 一致 | +1 组件 ~30 行，10 视图各 −5~−6 行 | ⏳ 触发式（本次未做） |
+| **第 5 批（跨文件数据源）** | `BasePageHeader.vue` 替换 10 个视图页头（消除 5 处已存在漂移） | +`BasePageHeader.vue`，10 个 `*View.vue` | 每页页头 icon/color/gradient 与 `FEATURE_CONFIG` 一致；3 处可见变化见 8.1 | +56 行组件，10 视图净 −43 行 | ✅ 已实施（用户授权一次性） |
 | **暂不排期（需产品决策）** | §3.1 hover 展开交互模型（浮层 vs 移除）、C3 动效改造、S5 重命名、`--z-*` token 体系治理 | — | — | — | ⛔ 未动 |
 
 ## 七、附带发现（范围外的既有文档漂移）—— 已同步修正
@@ -221,13 +221,13 @@
 | --- | --- | --- | --- |
 | 1 | **`docs/unused-code-audit-report.md:138` 的建议是错误的** | 该行原称「动态类 `nav-expanded` 全仓库无对应样式定义 → 删除绑定或补样式」。**删除绑定会让侧栏永久无法折叠**（见 T1） | ✅ 已在该报告原位标注纠错并指向本文档 |
 | 2 | AGENTS.md 结构树**完全没有 `config/`** | 检索 `config/` → 0 命中；与「config 单数据源」定位矛盾 | ✅ 已补 `config/`（features / app / crypto） |
-| 3 | 两份文档 `components/` 树均漏 `InfoTooltip.vue`，且 CODEBUDDY 自相矛盾 | 实际 6 个（`AGENTS.md` / `CODEBUDDY.md` 各列 5 个） | ✅ 已补齐；现为 7 个（含新增 `BaseBrandMark.vue`），两份文档一致 |
+| 3 | 两份文档 `components/` 树均漏 `InfoTooltip.vue`，且 CODEBUDDY 自相矛盾 | 实际 6 个（`AGENTS.md` / `CODEBUDDY.md` 各列 5 个） | ✅ 已补齐；现为 **8 个**（含新增 `BaseBrandMark.vue`、`BasePageHeader.vue`），两份文档一致 |
 | 4 | 技术债清单行数**全部过期且两份互相矛盾** | 实测 vs 文档：`PlayerView` **967** vs 1445、`SplitMergeView` **915** vs 1082、`DownloadView` **683** vs 795、`GifConvertView` **370** vs 522、`CompressView` **350** vs `CODEBUDDY.md` 的 907 | ✅ 两份文档均改为 2026-10-18 实测值 |
 | 5 | 两份超标清单**均漏 2 个 >500 硬阈值文件** | 实测 `AudioSplitMergeView.vue` **599 行**、`TtsView.vue` **504 行**，二者都是侧栏导航目标 | ✅ 已补入两份清单 |
 | 6 | AGENTS.md 的「同步更新 HomeView 入口卡片」已过期 | `HomeView.vue` 已 `FEATURE_CONFIG.filter(...)` 派生 | ⏳ 待后续文档整理（不在本次侧栏改动范围） |
 | 7 | 两份文档 `utils/` 树漏 `localStorage.ts`、`stores/` 树漏 `toolSettings.ts` / `webPaths.ts` | 实际存在且在用 | ✅ 已补齐 |
 
-**✅ components/ 平铺约束**：当前 7 个文件 < 15 → 不得建子文件夹（CODEBUDDY.md）。`BasePageHeader` 若后续落地为 **8 个**，仍 <15 → **平铺合规，不要建 `ui/` 等子目录**。
+**✅ components/ 平铺约束**：当前 **8** 个文件 < 15 → 不得建子文件夹（CODEBUDDY.md）。即便后续再增组件，只要 <15 且同类型 <3 个就**保持平铺，不要建 `ui/` 等子目录**。
 
 ## 八、实施记录（2026-10-18）
 
@@ -239,10 +239,24 @@
 | `config/app.ts`（新） | `APP_NAME` 单一数据源 | +2 |
 | `components/TitleBar.vue` | 应用名改 `{{ APP_NAME }}`；补文件头注释 | +2/−1 |
 | `views/Home/HomeView.vue` | 内联 SVG → `BaseBrandMark size="md"`；应用名改 `{{ APP_NAME }}`（2 处）；补文件头注释 | −6 |
+| `components/BasePageHeader.vue`（新，第 5 批） | 页面页头统一组件：按 `path` 从 `FEATURE_CONFIG` 查 icon/color/gradient，`size: 'sm' \| 'md'` 两档，`actions` 具名插槽承载播放页右侧开关 | +56 |
+| 10 个 `*View.vue`（第 5 批） | 页头统一替换为 `<BasePageHeader>`；`ColorAdjust` / `FormatConvert` 删去唯一用途是页头的 `Palette` / `Repeat` 导入 | 净 −43 |
 | `docs/unused-code-audit-report.md` | 原位纠错 `nav-expanded` 建议 | 文档 |
 | `AGENTS.md` / `CODEBUDDY.md` | 结构树补 `config/`、新组件、partials、`localStorage.ts`、`toolSettings.ts`、`webPaths.ts`；技术债清单改为实测值并补 2 个漏报文件 | 文档 |
 
-**校验**：`npm run typecheck` → **exit 0**（改动前后各一次）；`_sidenav.scss` 单独编译通过、`@use` 路径可解析；`nav-expanded` / `isActive` / `navigateTo` / `toggleCollapsed` 全仓残留 **0 命中**；渲染层硬编码 `SN Video Editor` 仅剩 `config/app.ts` 一处定义。
+**校验**：`npm run typecheck` → **exit 0**（改动前后各一次）；`_sidenav.scss` 单独编译通过、`@use` 路径可解析；`nav-expanded` / `isActive` / `navigateTo` / `toggleCollapsed` 全仓残留 **0 命中**；渲染层硬编码 `SN Video Editor` 仅剩 `config/app.ts` 一处定义；10 个视图的旧 `<header class="mb-*">` 残留 **0 命中**，全部走 `BasePageHeader`。
+
+### 8.1 第 5 批漂移归一化的可见变化（需目视确认）
+
+页头抽组件后，此前 5 处「视图页头 vs `FEATURE_CONFIG`」的不一致被统一到配置源，其中 **3 处属可见变化**：
+
+| 视图 | 旧值（视图内硬编码） | 新值（统一取 config） | 可见变化 |
+| --- | --- | --- | --- |
+| 视频下载 | 渐变 `from-blue-500/20 to-cyan-500/20`、图标色 `text-accent-blue` | `from-cyan-500/20 to-blue-500/20`、`var(--color-info)` | 渐变方向反转 + 图标色变 |
+| 视频播放 | lucide `Play` 图标、`text-accent-blue` | lucide `Video` 图标、`var(--color-info)` | 图标形状与颜色均变 |
+| 加密解密 | `text-success` | `var(--color-accent-light)` | 图标色变（绿 → 淡紫） |
+
+其余 7 个视图的 icon/color/gradient 与 config 本就一致，替换后**视觉零变化**；标题文案保持视图原值（侧栏短标签与页面长标题属刻意差异，未强统一）。**这 3 处是本次唯一的可见视觉变化**，若与设计预期不符，改 `config/features.ts` 对应条目即可全局回退，无需再动视图。
 **未执行**：`npm run build`（遵守仓库禁令）。批次 3 的可见行为变化（tooltip、滚动）与 §3.1 的 hover 抖动**仍需人工目视验证**。
 
 ## 九、审查方法与本报告边界

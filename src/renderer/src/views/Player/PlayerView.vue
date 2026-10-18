@@ -34,6 +34,7 @@ import { pLimit } from '@/utils/concurrency';
 import PlaylistPanel from './PlaylistPanel.vue';
 import PlayerToolbar from './PlayerToolbar.vue';
 import ShortcutHelp from './ShortcutHelp.vue';
+import BasePageHeader from '@/components/BasePageHeader.vue';
 import PasswordModal from './PasswordModal.vue';
 import ScreenshotModal from './ScreenshotModal.vue';
 
@@ -697,15 +698,8 @@ onUnmounted(async (): Promise<void> => {
 <template>
   <div class="page-container">
     <!-- Header：页面级播放偏好与临时文件管理 -->
-    <header class="mb-4">
-      <div class="flex items-center gap-3 mb-1">
-        <div
-          class="w-9 h-9 rounded-lg bg-gradient-to-br from-red-500/20 to-orange-500/20 flex items-center justify-center"
-        >
-          <Play :size="18" class="text-accent-blue" />
-        </div>
-        <h1 class="text-xl font-bold text-text-primary">视频播放器</h1>
-
+    <BasePageHeader path="/player" title="视频播放器" size="sm">
+      <template #actions>
         <!-- Header Actions -->
         <div class="ml-auto flex items-center gap-1.5">
           <!-- Open temp folder -->
@@ -762,8 +756,8 @@ onUnmounted(async (): Promise<void> => {
             <span>{{ autoDecrypt ? '自动解密' : '手动解密' }}</span>
           </button>
         </div>
-      </div>
-    </header>
+      </template>
+    </BasePageHeader>
 
     <!-- Error Banner -->
     <div v-if="errorMsg" class="alert-danger mb-3 flex items-center justify-between">

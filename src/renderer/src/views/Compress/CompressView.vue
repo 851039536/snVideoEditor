@@ -16,6 +16,7 @@ import {
 } from 'lucide-vue-next';
 import FileDropZone from '@/components/FileDropZone.vue';
 import ProgressPanel from '@/components/ProgressPanel.vue';
+import BasePageHeader from '@/components/BasePageHeader.vue';
 import VideoDetailModal from './VideoDetailModal.vue';
 import CompressParams from './CompressParams.vue';
 import { formatSize, getDirName, getFileName } from '@/utils/format';
@@ -159,17 +160,11 @@ onUnmounted(() => {
 <template>
   <div class="page-container">
     <!-- Header -->
-    <header class="mb-6">
-      <div class="flex items-center gap-3 mb-2">
-        <div
-          class="w-10 h-10 rounded-lg bg-gradient-to-br from-purple-500/20 to-pink-500/20 flex items-center justify-center"
-        >
-          <FileVideo :size="20" class="text-accent-purple" />
-        </div>
-        <h1 class="text-2xl font-bold text-text-primary">视频压缩</h1>
-      </div>
-      <p class="text-text-secondary text-sm">智能压缩视频文件大小，支持 H.264 / H.265 编码，批量处理</p>
-    </header>
+    <BasePageHeader
+      path="/compress"
+      title="视频压缩"
+      subtitle="智能压缩视频文件大小，支持 H.264 / H.265 编码，批量处理"
+    />
 
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
       <!-- Left: File List -->

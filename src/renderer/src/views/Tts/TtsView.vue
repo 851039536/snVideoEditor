@@ -4,6 +4,7 @@ import { ref, computed, onMounted, onUnmounted, toRef } from 'vue'
 import { AudioLines, Folder, FolderOpen, X, FileText, Volume2, Square, Play, Music } from 'lucide-vue-next'
 import FileDropZone from '@/components/FileDropZone.vue'
 import ProgressPanel from '@/components/ProgressPanel.vue'
+import BasePageHeader from '@/components/BasePageHeader.vue'
 import { useProgressStore } from '@/stores/progress'
 import { useSettingsStore } from '@/stores/settings'
 import { useToolSettingsStore } from '@/stores/toolSettings'
@@ -295,15 +296,11 @@ onUnmounted(() => {
 <template>
   <div class="page-container">
     <!-- Header -->
-    <header class="mb-6">
-      <div class="flex items-center gap-3 mb-2">
-        <div class="w-10 h-10 rounded-lg bg-gradient-to-br from-indigo-500/20 to-violet-500/20 flex items-center justify-center">
-          <AudioLines :size="20" class="text-accent-purple" />
-        </div>
-        <h1 class="text-2xl font-bold text-text-primary">文字转语音</h1>
-      </div>
-      <p class="text-text-secondary text-sm">使用 Microsoft Edge TTS 将文本转换为自然语音 MP3</p>
-    </header>
+    <BasePageHeader
+      path="/tts"
+      title="文字转语音"
+      subtitle="使用 Microsoft Edge TTS 将文本转换为自然语音 MP3"
+    />
 
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
       <!-- Left: File Area -->

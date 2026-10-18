@@ -16,6 +16,7 @@ import {
   ExternalLink
 } from 'lucide-vue-next';
 import ProgressPanel from '@/components/ProgressPanel.vue';
+import BasePageHeader from '@/components/BasePageHeader.vue';
 import DownloadQueue from '@/views/Download/DownloadQueue.vue';
 import WebPagePanel from '@/views/Download/WebPagePanel.vue';
 import { useProgressStore } from '@/stores/progress';
@@ -408,17 +409,11 @@ onUnmounted(() => {
 <template>
   <div class="page-container">
     <!-- Header -->
-    <header class="mb-6">
-      <div class="flex items-center gap-3 mb-2">
-        <div
-          class="w-10 h-10 rounded-lg bg-gradient-to-br from-blue-500/20 to-cyan-500/20 flex items-center justify-center"
-        >
-          <Globe :size="20" class="text-accent-blue" />
-        </div>
-        <h1 class="text-2xl font-bold text-text-primary">视频下载</h1>
-      </div>
-      <p class="text-text-secondary text-sm">输入 m3u8 播放地址下载视频，或从网页中自动提取 m3u8 链接</p>
-    </header>
+    <BasePageHeader
+      path="/download"
+      title="视频下载"
+      subtitle="输入 m3u8 播放地址下载视频，或从网页中自动提取 m3u8 链接"
+    />
 
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
       <!-- Left: URL & Headers -->

@@ -54,6 +54,7 @@ src/
     ├── components/           # 跨功能通用组件（保持平铺，勿建子目录）
     │   ├── SideNav.vue       # 侧边导航（含主题切换，样式见 _sidenav.scss）
     │   ├── BaseBrandMark.vue # 品牌标记（渐变方块 + Video 图标）
+    │   ├── BasePageHeader.vue # 页面页头（图标/标题/副标题取自 FEATURE_CONFIG）
     │   ├── FileDropZone.vue  # 文件拖放区
     │   ├── ProgressPanel.vue # 进度面板
     │   ├── InfoTooltip.vue   # 点击式帮助信息气泡
@@ -198,7 +199,7 @@ wrapOperation<TOpts>(channel, lockType, progressType, (opts, onProgress) => {
 - 辅助判断指标：圈复杂度 >10~15、嵌套深度超过 4 层、一个文件做 >1 件事
 - 快速判断 3 问：滚轮超过 3~4 屏才能看完？不能用一个短句说清职责？改了需求 A 会不小心影响 B？——任一为"是"就该拆
 - **存量文件执行策略**：新增文件强制遵守；存量超标文件为已知技术债，仅在因功能变更触碰该文件时渐进拆分，**禁止主动发起纯重构**
-- 当前已知超标清单（技术债备案，行数为 2026-10-18 实测）：`PlayerView.vue`（967）、`SplitMergeView.vue`（915）、`main/index.ts`（774）、`DownloadView.vue`（683）、`AudioSplitMergeView.vue`（599）、`TtsView.vue`（504）。`GifConvertView.vue`（370）与 `CompressView.vue`（350）已降至 500 行硬阈值以下；`CompressView.vue` 已于 2026-07 拆分（→ useCompressPreset / useCompressBatch / CompressParams.vue）
+- 当前已知超标清单（技术债备案，行数为 2026-10-18 实测）：`PlayerView.vue`（961）、`SplitMergeView.vue`（909）、`main/index.ts`（774）、`DownloadView.vue`（678）、`AudioSplitMergeView.vue`（593）、`TtsView.vue`（501）。`GifConvertView.vue`（367）与 `CompressView.vue`（345）已降至 500 行硬阈值以下；`CompressView.vue` 已于 2026-07 拆分（→ useCompressPreset / useCompressBatch / CompressParams.vue）
 
 ### 模块提取判定标准
 

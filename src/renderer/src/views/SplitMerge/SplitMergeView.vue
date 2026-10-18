@@ -8,6 +8,7 @@ import {
 import FileDropZone from '@/components/FileDropZone.vue'
 import VideoPreview from '@/components/VideoPreview.vue'
 import ProgressPanel from '@/components/ProgressPanel.vue'
+import BasePageHeader from '@/components/BasePageHeader.vue'
 import ClipList from './ClipList.vue'
 import SpeedPanel from './SpeedPanel.vue'
 import { useProgressStore } from '@/stores/progress'
@@ -427,14 +428,7 @@ onUnmounted(() => {
 <template>
   <div class="page-container">
     <!-- 页头 -->
-    <header class="mb-4">
-      <div class="flex items-center gap-3 mb-1">
-        <div class="w-9 h-9 rounded-lg bg-gradient-to-br from-blue-500/20 to-cyan-500/20 flex items-center justify-center">
-          <Scissors :size="18" class="text-accent-blue" />
-        </div>
-        <h1 class="text-xl font-bold text-text-primary">视频分割与合并</h1>
-      </div>
-    </header>
+    <BasePageHeader path="/split-merge" title="视频分割与合并" size="sm" />
 
     <!-- 模式切换 -->
     <div class="flex gap-1 mb-4 p-1 rounded-lg bg-bg-tertiary w-fit">

@@ -1,8 +1,9 @@
 <!-- 格式转换页面：视频/音频格式互转 -->
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, toRef } from 'vue'
-import { Repeat, Folder, X, Zap, RefreshCw } from 'lucide-vue-next'
+import { Folder, X, Zap, RefreshCw } from 'lucide-vue-next'
 import FileDropZone from '@/components/FileDropZone.vue'
+import BasePageHeader from '@/components/BasePageHeader.vue'
 import ProgressPanel from '@/components/ProgressPanel.vue'
 import { useProgressStore } from '@/stores/progress'
 import { useToolSettingsStore } from '@/stores/toolSettings'
@@ -113,15 +114,11 @@ onUnmounted(() => {
 <template>
   <div class="page-container">
     <!-- 头部 -->
-    <header class="mb-6">
-      <div class="flex items-center gap-3 mb-2">
-        <div class="w-10 h-10 rounded-lg bg-gradient-to-br from-teal-500/20 to-cyan-500/20 flex items-center justify-center">
-          <Repeat :size="20" class="text-accent-blue" />
-        </div>
-        <h1 class="text-2xl font-bold text-text-primary">格式转换</h1>
-      </div>
-      <p class="text-text-secondary text-sm">视频/音频格式互转，支持快速复制与重编码两种模式</p>
-    </header>
+    <BasePageHeader
+      path="/convert"
+      title="格式转换"
+      subtitle="视频/音频格式互转，支持快速复制与重编码两种模式"
+    />
 
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
       <!-- 左侧：文件列表 -->

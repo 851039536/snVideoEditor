@@ -1,8 +1,9 @@
 <!-- 视频色彩调整页面：亮度/对比度/饱和度/色温调节 -->
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { Palette, Folder, X, RotateCcw, Play, Pause } from 'lucide-vue-next'
+import { Folder, X, RotateCcw, Play, Pause } from 'lucide-vue-next'
 import FileDropZone from '@/components/FileDropZone.vue'
+import BasePageHeader from '@/components/BasePageHeader.vue'
 import ProgressPanel from '@/components/ProgressPanel.vue'
 import { useProgressStore } from '@/stores/progress'
 import { getFileName, toFileUrl } from '@/utils/format'
@@ -98,15 +99,11 @@ onUnmounted(() => {
 <template>
   <div class="page-container">
     <!-- 头部 -->
-    <header class="mb-6">
-      <div class="flex items-center gap-3 mb-2">
-        <div class="w-10 h-10 rounded-lg bg-gradient-to-br from-amber-500/20 to-rose-500/20 flex items-center justify-center">
-          <Palette :size="20" class="text-warning" />
-        </div>
-        <h1 class="text-2xl font-bold text-text-primary">色彩调整</h1>
-      </div>
-      <p class="text-text-secondary text-sm">调节视频亮度、对比度、饱和度与色温，实时预览效果</p>
-    </header>
+    <BasePageHeader
+      path="/color"
+      title="色彩调整"
+      subtitle="调节视频亮度、对比度、饱和度与色温，实时预览效果"
+    />
 
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
       <!-- 左侧：文件 + 预览 -->
