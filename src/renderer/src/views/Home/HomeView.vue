@@ -1,7 +1,10 @@
+<!-- 首页：品牌标识与功能入口卡片（卡片派生自 config/features） -->
 <script setup lang="ts">
 import { useRouter } from 'vue-router'
 import { FEATURE_CONFIG } from '@/config/features'
 import type { FeatureMeta } from '@/config/features'
+import { APP_NAME } from '@/config/app'
+import BaseBrandMark from '@/components/BaseBrandMark.vue'
 
 const router = useRouter()
 
@@ -13,14 +16,10 @@ const cards: FeatureMeta[] = FEATURE_CONFIG.filter((item) => item.path !== '/')
     <!-- Hero -->
     <div class="text-center mb-8 pt-6">
       <div class="inline-flex items-center gap-3 mb-3">
-        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-accent-blue to-accent-purple flex items-center justify-center shadow-lg shadow-purple-500/20">
-          <svg class="w-5 h-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
-          </svg>
-        </div>
+        <BaseBrandMark size="md" class="shadow-lg shadow-purple-500/20" />
       </div>
       <h1 class="text-2xl font-bold text-text-primary mb-1">
-        <span class="text-gradient">SN Video Editor</span>
+        <span class="text-gradient">{{ APP_NAME }}</span>
       </h1>
       <p class="text-text-secondary text-sm">模块化视频编辑工具</p>
     </div>
@@ -50,6 +49,6 @@ const cards: FeatureMeta[] = FEATURE_CONFIG.filter((item) => item.path !== '/')
     </div>
 
     <!-- Footer -->
-    <p class="text-center text-xs text-text-muted mt-8">SN Video Editor v1.0.0</p>
+    <p class="text-center text-xs text-text-muted mt-8">{{ APP_NAME }} v1.0.0</p>
   </div>
 </template>

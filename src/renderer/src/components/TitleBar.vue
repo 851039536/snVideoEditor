@@ -1,6 +1,8 @@
+<!-- 自定义窗口标题栏：拖拽区域与最小化/最大化/关闭 -->
 <script setup lang="ts">
 import { Minimize2, Maximize2, X, Minus } from 'lucide-vue-next'
 import { ref, onMounted, onUnmounted } from 'vue'
+import { APP_NAME } from '@/config/app'
 
 const isMaximized = ref(false)
 
@@ -35,7 +37,7 @@ onUnmounted(() => {
     <!-- App title -->
     <div class="pl-4 flex items-center gap-2">
       <span class="text-xs font-medium text-text-secondary tracking-wide">
-        SN Video Editor
+        {{ APP_NAME }}
       </span>
     </div>
 

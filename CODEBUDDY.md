@@ -45,18 +45,24 @@ src/
     │   ├── Download/         # 视频下载（DownloadView + DownloadQueue）
     │   └── Home/             # 首页导航（HomeView）
     ├── config/               # 全局配置
-    │   └── features.ts       # 功能元数据单一数据源（HomeView/SideNav 均从此派生）
-    ├── components/           # 跨功能通用组件
-    │   ├── SideNav.vue       # 侧边导航（含主题切换）
+    │   ├── features.ts       # 功能元数据单一数据源（HomeView/SideNav 均从此派生）
+    │   ├── app.ts            # 应用名 APP_NAME（SideNav/TitleBar/HomeView 共用）
+    │   └── crypto.ts         # 加密相关常量
+    ├── components/           # 跨功能通用组件（保持平铺，勿建子目录）
+    │   ├── SideNav.vue       # 侧边导航（含主题切换，样式见 _sidenav.scss）
+    │   ├── BaseBrandMark.vue # 品牌标记（渐变方块 + Video 图标）
     │   ├── FileDropZone.vue  # 文件拖放区
     │   ├── ProgressPanel.vue # 进度面板
+    │   ├── InfoTooltip.vue   # 点击式帮助信息气泡
     │   ├── VideoPreview.vue  # 视频预览缩略图
     │   └── TitleBar.vue      # 自定义窗口标题栏（最大/最小/关闭）
     ├── composables/          # 组合式函数
     │   └── useFileList.ts    # 文件列表管理逻辑
     ├── stores/               # Pinia 状态管理
     │   ├── progress.ts       # 操作进度状态（含计时器）
-    │   └── settings.ts       # 设置（主题、压缩预设、密码记忆）
+    │   ├── settings.ts       # 设置（主题、压缩预设、密码记忆）
+    │   ├── toolSettings.ts   # 工具参数
+    │   └── webPaths.ts       # 网页解析路径
     ├── types/                # 共享类型定义
     │   └── file.ts           # ClipItem / VideoMeta（重新导出 preload 中的 VideoMeta）
     ├── utils/                # 共享工具函数（禁止在视图组件中内联定义；原语实现统一在 @shared）
@@ -64,13 +70,19 @@ src/
     │   ├── math.ts           # re-export @shared/math
     │   ├── codec.ts          # re-export @shared/codec
     │   ├── dom.ts            # isTypingTarget（快捷键输入元素守卫）
+    │   ├── localStorage.ts   # localStorage 读写与字段校验原语
     │   └── format.ts         # formatSize(转出) / getFileName / getBaseName / toFileUrl / joinOutputPath
     ├── router/
     │   └── index.ts          # Hash 路由（createWebHashHistory）
     └── assets/
         └── styles/           # 全局样式 + CSS 变量主题 + 共享 partials
-            ├── global.scss
-            └── _timeline.scss
+            ├── global.scss   # CSS 变量 + @layer components 全局类
+            ├── _sidenav.scss # 侧边导航（SideNav 专用）
+            ├── _timeline.scss # 时间轴（SplitMerge/AudioSplit/Gif 共享）
+            ├── _gif.scss     # GIF 页面
+            ├── _compress.scss # 压缩页面
+            ├── _encrypt.scss # 加密页面
+            └── _scrollbar.scss # 细滚动条
 ```
 
 ## IPC 通信架构
@@ -185,7 +197,7 @@ wrapOperation<TOpts>(channel, lockType, progressType, (opts, onProgress) => {
 - 辅助判断指标：圈复杂度 >10~15、嵌套深度超过 4 层、一个文件做 >1 件事
 - 快速判断 3 问：滚轮超过 3~4 屏才能看完？不能用一个短句说清职责？改了需求 A 会不小心影响 B？——任一为"是"就该拆
 - **存量文件执行策略**：新增文件强制遵守；存量超标文件为已知技术债，仅在因功能变更触碰该文件时渐进拆分，**禁止主动发起纯重构**
-- 当前已知超标清单（技术债备案）：`PlayerView.vue`（约 1445 行）、`SplitMergeView.vue`（约 1082 行）、`CompressView.vue`（约 907 行）、`DownloadView.vue`（约 795 行）、`main/index.ts`（约 577 行）、`GifConvertView.vue`（约 522 行）
+- 当前已知超标清单（技术债备案，行数为 2026-10-18 实测）：`PlayerView.vue`（967）、`SplitMergeView.vue`（915）、`main/index.ts`（774）、`DownloadView.vue`（683）、`AudioSplitMergeView.vue`（599）、`TtsView.vue`（504）。`GifConvertView.vue`（370）与 `CompressView.vue`（350）已降至 500 行硬阈值以下
 
 ### 模块提取判定标准
 
@@ -215,7 +227,7 @@ wrapOperation<TOpts>(channel, lockType, progressType, (opts, onProgress) => {
 
 - 目录文件 ≥15 个且同类型组件 ≥3 个才允许建子文件夹（Rule of Three 的文件夹版）
 - 按职责类型命名（如 `charts/`），禁止按页面/Tab 分组；每层最多 3 个子文件夹
-- 当前 `components/` 仅 6 个文件，保持平铺（此条为预防性约束）
+- 当前 `components/` 共 7 个文件，保持平铺（此条为预防性约束：≥15 个文件且同类型 ≥3 个才允许建子文件夹）
 
 **提取前 4 问自检：**
 

@@ -1,0 +1,52 @@
+// ============================================================
+// SideNav 侧边导航样式：折叠宽度、条目态与文字滑出动效
+// Used by: components/SideNav.vue
+// ============================================================
+
+.side-nav {
+  /* 折叠/展开两档宽度：1rem = 14px，故为 175px / 56px */
+  --sidebar-w: 12.5rem;
+  --sidebar-w-collapsed: 4rem;
+  width: var(--sidebar-w);
+  transition: width var(--transition-normal);
+}
+
+.side-nav.nav-collapsed {
+  width: var(--sidebar-w-collapsed);
+}
+
+.nav-item {
+  position: relative;
+  overflow: hidden;
+}
+
+.nav-item.active {
+  background: hsl(var(--primary) / 0.1);
+}
+
+/* Text slide animation */
+.nav-text {
+  display: inline-block;
+  white-space: nowrap;
+  overflow: hidden;
+  max-width: 10rem;
+  opacity: 1;
+  margin-left: 0.75rem;
+  transition:
+    max-width var(--transition-normal),
+    opacity var(--transition-normal),
+    margin-left var(--transition-normal);
+}
+
+/* Logo header text — smaller margin */
+.nav-logo .nav-text {
+  margin-left: 0.5rem;
+  max-width: 9rem;
+}
+
+/* Collapsed state — 与 .nav-logo .nav-text 特异性相同，靠源码顺序生效，勿上移 */
+.nav-collapsed .nav-text {
+  max-width: 0;
+  opacity: 0;
+  margin-left: 0;
+}

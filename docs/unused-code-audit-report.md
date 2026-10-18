@@ -135,7 +135,7 @@
 | - | ---- | ---- | ---- |
 | 1 | `src/renderer/src/views/Player/_player.scss:72` | `background: var(--accent-blue)` 引用了**未定义变量**（正确名为 `--color-accent-blue`），拖拽指示条背景色实际失效 | 改为 `var(--color-accent-blue)` |
 | 2 | `src/renderer/src/assets/styles/_compress.scss:64` | `var(--color-bg-secondary, hsl(var(--secondary)))` 的兜底量 `--secondary` 未定义（兜底永不求值） | 移除兜底或改用已定义变量 |
-| 3 | `src/renderer/src/components/SideNav.vue:44` | 动态类 `nav-expanded` 全仓库无对应样式定义 | 删除绑定或补样式 |
+| 3 | `src/renderer/src/components/SideNav.vue:44` | 动态类 `nav-expanded` 全仓库无对应样式定义 | ✅ **已修复（2026-10-18），且原建议有误**：该类虽无样式，但真实作用是「不输出 `nav-collapsed`」——**直接删绑定会让侧栏永久无法折叠**。已改为对象语法 `:class="{ 'nav-collapsed': !isExpanded }"`，行为等价并消除死类名。详见 `docs/sidenav-redundancy-review.md` 2.2 T1 |
 | 4 | `WebPagePanel.vue:178`、`WebPageEntryItem.vue:337` | 使用 `custom-scrollbar`，但唯一定义在 `DownloadQueue.vue:251-260` 的 `<style scoped>` 内，跨组件不生效 | 提升到 `global.scss` |
 | 5 | `_gif.scss:20-52` ↔ `SplitMergeView.vue:869-918`；`global.scss:306-320` ↔ `_timeline.scss:42-59`；`ProgressPanel.vue:105-112` ↔ `tailwind.config.js:33,52-55` | 多组逐声明完全重复的样式块 | 按 Rule of Three 合并到 partial |
 | 6 | `electron.vite.config.1783427234060.mjs`、`electron.vite.config.1785246160256.mjs` | electron-vite 配置编译的临时产物（正常情况下加载后即 `unlinkSync`），异常中断残留，且**已被 git 跟踪** | 建议 `git rm` 后确认 `.gitignore` 覆盖该模式 |

@@ -1,27 +1,30 @@
+<!-- 侧边导航：功能入口、折叠/悬停展开与主题切换 -->
 <script setup lang="ts">
 import { useRouter } from 'vue-router'
-import { ChevronLeft, ChevronRight, Video, Sun, Moon } from 'lucide-vue-next'
+import { ChevronLeft, ChevronRight, Sun, Moon } from 'lucide-vue-next'
 import { ref, computed } from 'vue'
 import { useSettingsStore } from '@/stores/settings'
 import { FEATURE_CONFIG } from '@/config/features'
+import type { FeatureMeta } from '@/config/features'
+import { APP_NAME } from '@/config/app'
+import BaseBrandMark from '@/components/BaseBrandMark.vue'
+
+/** 导航项 = 功能元数据 + 当前页标记（预计算，避免模板内重复比较路由） */
+type NavItem = FeatureMeta & { active: boolean }
 
 const router = useRouter()
 const settingsStore = useSettingsStore()
 const hoverExpanded = ref(false)
 
-const isActive = (path: string): boolean => {
-  return router.currentRoute.value.path === path
-}
+const navItems = computed((): NavItem[] => {
+  const currentPath = router.currentRoute.value.path
+  return FEATURE_CONFIG.map((item) => ({ ...item, active: currentPath === item.path }))
+})
 
-const navigateTo = (path: string): void => {
-  if (router.currentRoute.value.path !== path) {
-    router.push(path)
-  }
-}
-
-const toggleCollapsed = (): void => {
-  settingsStore.toggleSidebar()
-}
+/** 展开态 = 未持久折叠，或折叠态下的临时悬停展开 */
+const isExpanded = computed((): boolean => {
+  return !settingsStore.sidebarCollapsed || hoverExpanded.value
+})
 
 const onNavEnter = (): void => {
   if (settingsStore.sidebarCollapsed) {
@@ -32,57 +35,52 @@ const onNavEnter = (): void => {
 const onNavLeave = (): void => {
   hoverExpanded.value = false
 }
-
-const isExpanded = computed((): boolean => {
-  return !settingsStore.sidebarCollapsed || hoverExpanded.value
-})
 </script>
 
 <template>
   <nav
     class="h-full bg-bg-secondary border-r border-bg-tertiary flex flex-col flex-shrink-0 z-10 side-nav"
-    :class="isExpanded ? 'nav-expanded' : 'nav-collapsed'"
+    :class="{ 'nav-collapsed': !isExpanded }"
     @mouseenter="onNavEnter"
     @mouseleave="onNavLeave"
   >
     <!-- Logo Header -->
     <div class="nav-logo h-14 flex items-center justify-center border-b border-bg-tertiary overflow-hidden px-2">
       <div class="flex items-center">
-        <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-accent-blue to-accent-purple flex items-center justify-center flex-shrink-0">
-          <Video :size="16" class="text-white" />
-        </div>
+        <BaseBrandMark />
         <span class="nav-text text-sm font-bold text-gradient">
-          SN Video Editor
+          {{ APP_NAME }}
         </span>
       </div>
     </div>
 
     <!-- Nav Items -->
-    <div class="flex-1 flex flex-col gap-1 p-2 mt-2 overflow-hidden">
+    <div class="flex-1 flex flex-col gap-1 p-2 mt-2 overflow-y-auto overflow-x-hidden">
       <button
-        v-for="item in FEATURE_CONFIG"
+        v-for="item in navItems"
         :key="item.path"
-        @click="navigateTo(item.path)"
-        class="nav-item flex items-center px-3 py-2.5 rounded-lg relative"
-        :class="isActive(item.path) ? 'active' : ''"
-        :title="settingsStore.sidebarCollapsed ? item.name : undefined"
+        @click="router.push(item.path)"
+        class="nav-item flex items-center px-3 py-2.5 rounded-lg"
+        :class="item.active ? 'active' : ''"
+        :title="isExpanded ? undefined : item.name"
+        :aria-current="item.active ? 'page' : undefined"
       >
         <component
           :is="item.icon"
           :size="20"
           class="flex-shrink-0"
-          :class="isActive(item.path) ? '' : 'text-text-secondary'"
-          :style="isActive(item.path) ? { color: item.color } : undefined"
+          :class="item.active ? '' : 'text-text-secondary'"
+          :style="item.active ? { color: item.color } : undefined"
         />
         <span
           class="nav-text text-sm"
-          :class="isActive(item.path) ? 'text-text-primary' : 'text-text-secondary'"
+          :class="item.active ? 'text-text-primary' : 'text-text-secondary'"
         >
           {{ item.name }}
         </span>
         <!-- Active Indicator -->
         <div
-          v-if="isActive(item.path)"
+          v-if="item.active"
           class="absolute left-0 top-1/2 -translate-y-1/2 w-0.5 h-6 rounded-r-full"
           :style="{ backgroundColor: item.color }"
         />
@@ -96,15 +94,17 @@ const isExpanded = computed((): boolean => {
         @click="settingsStore.toggleTheme()"
         class="w-full flex items-center justify-center p-2 rounded-lg"
         :title="settingsStore.theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'"
+        :aria-label="settingsStore.theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'"
       >
         <Sun v-if="settingsStore.theme === 'dark'" :size="18" class="text-warning" />
         <Moon v-else :size="18" class="text-accent-purple" />
       </button>
       <!-- Collapse Toggle -->
       <button
-        @click="toggleCollapsed"
+        @click="settingsStore.toggleSidebar()"
         class="w-full flex items-center justify-center p-2 rounded-lg"
         :title="settingsStore.sidebarCollapsed ? '固定展开侧边栏' : '收起侧边栏'"
+        :aria-label="settingsStore.sidebarCollapsed ? '固定展开侧边栏' : '收起侧边栏'"
       >
         <component
           :is="settingsStore.sidebarCollapsed ? ChevronRight : ChevronLeft"
@@ -116,49 +116,6 @@ const isExpanded = computed((): boolean => {
   </nav>
 </template>
 
-<style scoped>
-.side-nav {
-  width: 12.5rem;
-  transition: width var(--transition-normal);
-}
-
-.side-nav.nav-collapsed {
-  width: 4rem;
-}
-
-.nav-item {
-  position: relative;
-  overflow: hidden;
-}
-
-.nav-item.active {
-  background: hsl(var(--primary) / 0.1);
-}
-
-/* Text slide animation */
-.nav-text {
-  display: inline-block;
-  white-space: nowrap;
-  overflow: hidden;
-  max-width: 10rem;
-  opacity: 1;
-  margin-left: 0.75rem;
-  transition:
-    max-width var(--transition-normal),
-    opacity var(--transition-normal),
-    margin-left var(--transition-normal);
-}
-
-/* Logo header text — smaller margin */
-.nav-logo .nav-text {
-  margin-left: 0.5rem;
-  max-width: 9rem;
-}
-
-/* Collapsed state — must come after .nav-logo override for specificity */
-.nav-collapsed .nav-text {
-  max-width: 0;
-  opacity: 0;
-  margin-left: 0;
-}
+<style scoped lang="scss">
+@use '../assets/styles/sidenav';
 </style>
