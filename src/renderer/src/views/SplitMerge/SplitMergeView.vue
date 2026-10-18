@@ -20,6 +20,8 @@ import { useSplitMerge } from '@/composables/useSplitMerge'
 import { secondsToHMS } from '@/utils/time'
 import { formatSize, getFileName, toFileUrl } from '@/utils/format'
 import { clamp, swapArrayElements } from '@/utils/math'
+import { isVideoFile } from '@shared/mediaExt'
+import { isTypingTarget } from '@/utils/dom'
 import type { VideoMeta } from '@/types/file'
 
 const store = useProgressStore()
@@ -116,7 +118,6 @@ const errorMsg = ref('')
 
 // ---- 替换视频（裁剪模式） ----
 const isDraggingReplace = ref(false)
-const VIDEO_EXTENSIONS = ['.mp4', '.mkv', '.avi', '.mov', '.wmv', '.flv', '.webm', '.m4v', '.3gp']
 
 // ---- 元数据加载请求守卫 ----
 let loadRequestId = 0
@@ -249,11 +250,6 @@ async function pickReplaceVideo(): Promise<void> {
   }
 }
 
-function isVideoExtension(filename: string): boolean {
-  const ext = filename.toLowerCase().slice(filename.lastIndexOf('.'))
-  return VIDEO_EXTENSIONS.includes(ext)
-}
-
 function onReplaceDragOver(event: DragEvent): void {
   event.preventDefault()
   isDraggingReplace.value = true
@@ -273,7 +269,7 @@ async function onReplaceDrop(event: DragEvent): Promise<void> {
   if (!fileList) { return }
   for (let i = 0; i < fileList.length; i++) {
     const file = fileList[i]
-    if (file.type.startsWith('video/') || isVideoExtension(file.name)) {
+    if (file.type.startsWith('video/') || isVideoFile(file.name)) {
       // @ts-ignore - Electron returns the path
       const path = file.path || file.name
       if (path) {
@@ -337,8 +333,7 @@ function stepForward(): void {
 
 /** 键盘左右方向键触发步进前进/后退（跳过输入类元素聚焦场景，避免误操作） */
 function onKeydown(e: KeyboardEvent): void {
-  const target = e.target as HTMLElement | null
-  if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+  if (isTypingTarget(e.target)) {
     return
   }
   if (!videoPlayer.value) {

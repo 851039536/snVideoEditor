@@ -1,12 +1,14 @@
+<!-- 通用文件拖放区：按扩展名过滤拖入文件，支持自定义选择函数 -->
 <script setup lang="ts">
 import { Upload, FileVideo } from 'lucide-vue-next'
 import { ref, computed } from 'vue'
+import { VIDEO_EXTENSIONS_DOTTED } from '@shared/mediaExt'
 
 const props = withDefaults(defineProps<{
-  acceptedExtensions?: string[]
+  acceptedExtensions?: readonly string[]
   customSelectFunc?: (() => Promise<string[]>) | null
 }>(), {
-  acceptedExtensions: () => ['.mp4', '.mkv', '.avi', '.mov', '.wmv', '.flv', '.webm', '.m4v', '.3gp'],
+  acceptedExtensions: (): readonly string[] => VIDEO_EXTENSIONS_DOTTED,
   customSelectFunc: null
 })
 

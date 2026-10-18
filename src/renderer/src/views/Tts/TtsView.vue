@@ -9,17 +9,11 @@ import { useSettingsStore } from '@/stores/settings'
 import { useToolSettingsStore } from '@/stores/toolSettings'
 import { formatSize, getFileName, toFileUrl } from '@/utils/format'
 import { formatDuration } from '@/utils/time'
+import { isAudioFile, TTS_EXTENSIONS_DOTTED } from '@shared/mediaExt'
 import type { TtsFileEntry, TtsVoiceOption } from './types'
 
 const progressStore = useProgressStore()
 const toolSettings = useToolSettingsStore()
-
-const AUDIO_EXTS = ['.mp3', '.wav', '.ogg', '.flac', '.m4a', '.aac', '.wma']
-
-function isAudioFile(filePath: string): boolean {
-  const ext = filePath.toLowerCase().slice(filePath.lastIndexOf('.'))
-  return AUDIO_EXTS.includes(ext)
-}
 
 // Files
 const files = ref<TtsFileEntry[]>([])
@@ -316,7 +310,7 @@ onUnmounted(() => {
       <div class="space-y-3">
         <FileDropZone
           @files-selected="addFiles"
-          :accepted-extensions="['.txt', '.md', '.markdown', '.mp3', '.wav', '.ogg', '.flac', '.m4a', '.aac', '.wma']"
+          :accepted-extensions="TTS_EXTENSIONS_DOTTED"
           :custom-select-func="selectTextFilesWrapper"
         />
 

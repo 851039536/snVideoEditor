@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import type { Ref } from 'vue'
 import type { FileEntry } from '@/types/file'
 import { useSettingsStore } from '@/stores/settings'
+import { getBaseName, joinOutputPath } from '@/utils/format'
 
 export function useFileList(defaultSuffix?: string, externalFiles?: Ref<FileEntry[]>): {
   files: Ref<FileEntry[]>
@@ -16,8 +17,9 @@ export function useFileList(defaultSuffix?: string, externalFiles?: Ref<FileEntr
   const settingsStore = useSettingsStore()
 
   function makeOutputPath(inputPath: string, dir: string, suffix: string): string {
-    const name = inputPath.split(/[/\\]/).pop()?.replace(/\.[^.]+$/, '') || 'output'
-    return `${dir.replace(/\\/g, '/').replace(/\/$/, '')}/${name}${suffix}`
+    const baseName = getBaseName(inputPath) || 'output'
+    const dirNormalized = dir.replace(/\\/g, '/').replace(/\/+$/, '')
+    return joinOutputPath(dirNormalized, `${baseName}${suffix}`)
   }
 
   async function addFiles(paths: string[]): Promise<void> {

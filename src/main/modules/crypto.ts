@@ -2,6 +2,7 @@
 
 import * as crypto from 'crypto'
 import * as fs from 'fs'
+import { formatSpeed } from '@shared/format'
 
 export interface CryptoProgressCallback {
   (data: { percent: number; currentFile: number; totalFiles: number; speed: string; eta: string }): void
@@ -47,10 +48,15 @@ function deriveKey(password: string, salt: Buffer): Buffer {
   return crypto.pbkdf2Sync(password, salt, PBKDF2_ITERATIONS, 32, 'sha256')
 }
 
-/** 计算传输速度字符串 */
+/**
+ * 计算传输速度字符串。
+ * 口径变更（相对旧实现固定 MB/s）：改用 @shared/format 的自适应单位，
+ * <1 MB/s 时显示 KB/s、B/s，≥1 GB/s 时显示 GB/s，加密/解密进度面板文案随之变化。
+ * 空串回退兜底 processed/elapsedSec 为 NaN 的异常样本。
+ */
 function calcSpeed(processed: number, elapsedSec: number): string {
   if (elapsedSec <= 0) { return '计算中...' }
-  return `${(processed / 1024 / 1024 / elapsedSec).toFixed(1)} MB/s`
+  return formatSpeed(processed / elapsedSec) || '计算中...'
 }
 
 /** 计算剩余时间字符串（修复除零） */

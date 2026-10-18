@@ -17,6 +17,7 @@ import {
 } from 'lucide-vue-next';
 import { formatSize, getFileName, toFileUrl } from '@/utils/format';
 import { secondsToHMS } from '@/utils/time';
+import { isEncryptedFile } from '@shared/mediaExt';
 import type { VideoMeta } from '@/types/file';
 import { DEFAULT_ENCRYPT_KEY } from '@/config/crypto';
 import type { PlayerEntry, ResumeNotice, ScreenshotMarker, SkipNotice } from './types';
@@ -427,7 +428,7 @@ function addFiles(paths: string[]): void {
       continue;
     }
     existing.add(p);
-    toAdd.push({ path: p, isEncrypted: p.toLowerCase().endsWith('.enc'), meta: null, tempPath: null });
+    toAdd.push({ path: p, isEncrypted: isEncryptedFile(p), meta: null, tempPath: null });
   }
   if (toAdd.length > 0) {
     files.value.push(...toAdd);

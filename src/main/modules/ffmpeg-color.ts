@@ -10,6 +10,7 @@ import {
   parseProgressLine,
   timeToSeconds
 } from './ffmpeg-shared'
+import { clamp } from '@shared/math'
 
 export interface ColorAdjustOptions {
   input: string
@@ -33,10 +34,10 @@ export interface BatchColorAdjustOptions {
 /** 将参数限制在有效范围内 */
 function clampParams(opts: ColorAdjustOptions): { brightness: number; contrast: number; saturation: number; temperature: number } {
   return {
-    brightness: Math.max(-1, Math.min(1, opts.brightness)),
-    contrast: Math.max(0, Math.min(2, opts.contrast)),
-    saturation: Math.max(0, Math.min(3, opts.saturation)),
-    temperature: Math.max(-100, Math.min(100, opts.temperature))
+    brightness: clamp(opts.brightness, -1, 1),
+    contrast: clamp(opts.contrast, 0, 2),
+    saturation: clamp(opts.saturation, 0, 3),
+    temperature: clamp(opts.temperature, -100, 100)
   }
 }
 

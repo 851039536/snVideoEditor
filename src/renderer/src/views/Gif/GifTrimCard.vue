@@ -8,6 +8,7 @@ import { useToolSettingsStore } from '@/stores/toolSettings'
 import { secondsToHMS } from '@/utils/time'
 import { clamp } from '@/utils/math'
 import { getFileName, toFileUrl } from '@/utils/format'
+import { isTypingTarget } from '@/utils/dom'
 import type { FileEntry } from '@/types/file'
 
 const props = defineProps<{ file: FileEntry; speed?: number }>()
@@ -127,8 +128,7 @@ function snapEndHere(): void {
 
 /** 键盘左右方向键步进前进/后退（跳过输入类元素聚焦场景，避免误操作） */
 function onKeydown(e: KeyboardEvent): void {
-  const target = e.target as HTMLElement | null
-  if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+  if (isTypingTarget(e.target)) {
     return
   }
   if (!videoPlayer.value) {

@@ -72,20 +72,22 @@ const canStart = computed((): boolean => {
   return files.value.length > 0 && !progressStore.isProcessing
 })
 
-function estimateOutputSize(entry: FileEntry): string {
-  if (!entry.meta || entry.meta.duration === 0) { return '未知' }
+function estimateGifSize(entry: FileEntry): string {
+  if (!entry.meta || !Number.isFinite(entry.meta.duration) || entry.meta.duration <= 0) { return '未知' }
   const duration = enableTrim.value ? (trimEndSec.value - trimStartSec.value) : entry.meta.duration
+  if (!Number.isFinite(duration) || duration <= 0) { return '未知' }
   const w = computedWidth.value > 0 ? computedWidth.value : (entry.meta.width || FALLBACK_WIDTH)
   const h = (entry.meta.height && entry.meta.width > 0)
     ? Math.round(w * (entry.meta.height / entry.meta.width))
     : Math.round(w * 9 / 16)
   const pixels = w * h
-  // 变速后输出时长 = 输入时长 / speed，帧数随之变化
-  const frames = (duration / gif.speed) * gif.fps
+  // 变速后输出时长 = 输入时长 / speed，帧数随之变化（speed 为持久化设置，兜底防止 0/NaN）
+  const safeSpeed = Number.isFinite(gif.speed) && gif.speed > 0 ? gif.speed : 1
+  const frames = (duration / safeSpeed) * gif.fps
   const factor = QUALITY_SIZE_FACTORS[gif.quality]
   const estBytes = frames * pixels * factor * SIZE_ESTIMATE_FACTOR
   const estMB = estBytes / (1024 * 1024)
-  if (estMB < 0.1) { return '< 0.1 MB' }
+  if (!Number.isFinite(estMB) || estMB < 0.1) { return '< 0.1 MB' }
   return `~${estMB.toFixed(1)} MB`
 }
 
@@ -215,7 +217,7 @@ onUnmounted(() => {
                   {{ entry.meta ? formatDuration(entry.meta.duration) : '...' }}
                 </td>
                 <td class="p-3 text-right text-warning font-mono">
-                  {{ entry.meta ? estimateOutputSize(entry) : '...' }}
+                  {{ entry.meta ? estimateGifSize(entry) : '...' }}
                 </td>
                 <td class="p-3 text-right">
                   <button

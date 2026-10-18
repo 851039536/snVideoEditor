@@ -1,19 +1,24 @@
-/**
- * Format file size (bytes) to human readable string.
- */
-export function formatSize(bytes: number): string {
-  if (bytes === 0) { return '0 B' }
-  const k = 1024
-  const sizes = ['B', 'KB', 'MB', 'GB']
-  const i = Math.floor(Math.log(bytes) / Math.log(k))
-  return `${(bytes / Math.pow(k, i)).toFixed(1)} ${sizes[i]}`
-}
+// 渲染端格式化与文件路径工具（formatSize 实现收敛至 src/shared）
+
+export { formatSize } from '@shared/format'
 
 /**
  * Extract file name (with extension) from a full path.
  */
 export function getFileName(filePath: string): string {
   return filePath.split(/[/\\]/).pop() || filePath
+}
+
+/**
+ * Extract file name without extension from a full path.
+ * Leading-dot names (e.g. ".gitignore") are kept intact.
+ * 注意：入参应为完整文件路径而非目录路径（尾分隔符会被当作文件名的一部分），
+ * 调用方拿到空串时自行兜底默认名。
+ */
+export function getBaseName(filePath: string): string {
+  const name = getFileName(filePath)
+  const dot = name.lastIndexOf('.')
+  return dot > 0 ? name.slice(0, dot) : name
 }
 
 /**

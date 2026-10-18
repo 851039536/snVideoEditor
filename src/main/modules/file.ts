@@ -1,6 +1,9 @@
 import { dialog, BrowserWindow } from 'electron'
 import * as fs from 'fs'
 import * as path from 'path'
+import { formatSize } from '@shared/format'
+import { secondsToHMS } from '@shared/time'
+import { VIDEO_EXTENSIONS, AUDIO_EXTENSIONS, TEXT_EXTENSIONS, ENCRYPTED_EXTENSION } from '@shared/mediaExt'
 
 export interface FileFilter {
   name: string
@@ -10,7 +13,7 @@ export interface FileFilter {
 const VIDEO_FILTERS: FileFilter[] = [
   {
     name: '视频文件',
-    extensions: ['mp4', 'mkv', 'avi', 'mov', 'wmv', 'flv', 'webm', 'm4v', '3gp']
+    extensions: [...VIDEO_EXTENSIONS]
   },
   {
     name: '所有文件',
@@ -21,7 +24,7 @@ const VIDEO_FILTERS: FileFilter[] = [
 const PLAYER_FILTERS: FileFilter[] = [
   {
     name: '视频文件（含加密）',
-    extensions: ['mp4', 'mkv', 'avi', 'mov', 'wmv', 'flv', 'webm', 'm4v', '3gp', 'enc']
+    extensions: [...VIDEO_EXTENSIONS, ENCRYPTED_EXTENSION]
   },
   {
     name: '所有文件',
@@ -32,7 +35,7 @@ const PLAYER_FILTERS: FileFilter[] = [
 const TEXT_FILTERS: FileFilter[] = [
   {
     name: '文本文件',
-    extensions: ['txt', 'md', 'markdown']
+    extensions: [...TEXT_EXTENSIONS]
   },
   {
     name: '所有文件',
@@ -43,7 +46,7 @@ const TEXT_FILTERS: FileFilter[] = [
 const AUDIO_FILTERS: FileFilter[] = [
   {
     name: '音频文件',
-    extensions: ['mp3', 'aac', 'flac', 'wav', 'ogg', 'm4a', 'wma', 'opus']
+    extensions: [...AUDIO_EXTENSIONS]
   },
   {
     name: '所有文件',
@@ -256,37 +259,24 @@ export function generateCryptoOutputPath(inputPath: string, isEncrypt: boolean):
   const name = path.basename(inputPath, ext)
 
   if (isEncrypt) {
-    return path.join(dir, `${name}${ext}.enc`)
+    return path.join(dir, `${name}${ext}.${ENCRYPTED_EXTENSION}`)
   } else {
     // Remove .enc extension if present
-    if (ext === '.enc') {
+    if (ext.toLowerCase() === `.${ENCRYPTED_EXTENSION}`) {
       // Need to get the original extension before .enc
-      const baseName = path.basename(inputPath, '.enc')
+      const baseName = path.basename(inputPath, ext)
       return path.join(dir, baseName)
     }
     return path.join(dir, `${name}_decrypted${ext}`)
   }
 }
 
-/**
- * Format file size to human readable string
- */
+/** 格式化文件大小为人类可读字符串（主进程 2 位小数口径，实现见 @shared/format） */
 export function formatFileSize(bytes: number): string {
-  if (bytes === 0) {
-    return '0 B'
-  }
-  const units = ['B', 'KB', 'MB', 'GB', 'TB']
-  const k = 1024
-  const i = Math.floor(Math.log(bytes) / Math.log(k))
-  return `${(bytes / Math.pow(k, i)).toFixed(2)} ${units[i]}`
+  return formatSize(bytes, 2)
 }
 
-/**
- * Format duration in seconds to HH:MM:SS
- */
+/** 秒数 → HH:MM:SS（实现见 @shared/time，与渲染端 secondsToHMS 同源） */
 export function formatDuration(seconds: number): string {
-  const h = Math.floor(seconds / 3600)
-  const m = Math.floor((seconds % 3600) / 60)
-  const s = Math.floor(seconds % 60)
-  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+  return secondsToHMS(seconds)
 }

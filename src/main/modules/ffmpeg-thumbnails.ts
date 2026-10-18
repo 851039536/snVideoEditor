@@ -3,6 +3,7 @@ import * as path from 'path'
 import * as fs from 'fs'
 import type { ProgressCallback } from './ffmpeg-shared'
 import { getFfmpegPath, isCancelled, resetCancelled, setFfmpegProc, clearFfmpegProc, wasProcCancelled } from './ffmpeg-shared'
+import { secondsToTimecode } from '@shared/time'
 
 export interface ScreenshotOptions {
   input: string
@@ -266,8 +267,8 @@ function generateThumbnailVtt(
     const x = col * thumbW
     const y = row * thumbH
 
-    const startTs = secondsToVttTime(startSec)
-    const endTs = secondsToVttTime(endSec)
+    const startTs = secondsToTimecode(startSec)
+    const endTs = secondsToTimecode(endSec)
 
     lines.push(`${startTs} --> ${endTs}`)
     lines.push(`${spriteName}#xywh=${x},${y},${thumbW},${thumbH}`)
@@ -275,14 +276,6 @@ function generateThumbnailVtt(
   }
 
   fs.writeFileSync(vttPath, lines.join('\n'), 'utf-8')
-}
-
-function secondsToVttTime(totalSec: number): string {
-  const h = Math.floor(totalSec / 3600)
-  const m = Math.floor((totalSec % 3600) / 60)
-  const s = Math.floor(totalSec % 60)
-  const ms = Math.floor((totalSec % 1) * 1000)
-  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(ms).padStart(3, '0')}`
 }
 
 function cleanupThumbnailDir(dir: string): void {

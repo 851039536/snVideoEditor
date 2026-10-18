@@ -4,6 +4,7 @@
  * 并导出键位清单（帮助面板数据源）与派生键位提示（工具栏按钮 title）。
  */
 import { onMounted, onUnmounted } from 'vue';
+import { isTypingTarget } from '@/utils/dom';
 
 /** ← / → 单次跳转秒数 */
 const SEEK_STEP_SEC = 5;
@@ -89,15 +90,6 @@ export interface PlayerShortcutActions {
   playPrev: () => void;
   cyclePlayMode: () => void;
   togglePip: () => void;
-}
-
-/** 焦点在输入控件内时不拦截按键 */
-function isTypingTarget(target: EventTarget | null): boolean {
-  const el = target as HTMLElement | null;
-  if (!el) {
-    return false;
-  }
-  return el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable;
 }
 
 export function usePlayerShortcuts(deps: {

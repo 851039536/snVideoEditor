@@ -1,3 +1,4 @@
+<!-- 加密解密页面：AES-256-CTR 视频加解密、预览与批量处理 -->
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onUnmounted, toRef } from 'vue'
 import { Shield, Lock, Unlock, Folder, Play, Pause, X, FileVideo, FolderOpen, Key, Copy, Check } from 'lucide-vue-next'
@@ -8,6 +9,7 @@ import { useToolSettingsStore } from '@/stores/toolSettings'
 import { useVideoPlayer } from '@/composables/useVideoPlayer'
 import { formatSize, getFileName, toFileUrl } from '@/utils/format'
 import { secondsToHMS } from '@/utils/time'
+import { PLAYER_EXTENSIONS_DOTTED, ENCRYPTED_EXTENSION } from '@shared/mediaExt'
 import type { VideoMeta } from '@/types/file'
 import { DEFAULT_ENCRYPT_KEY, KEY_MASK_PREFIX_LENGTH } from '@/config/crypto'
 import type { CryptoEntry } from './types'
@@ -204,7 +206,9 @@ async function selectOutputDirForAll(): Promise<void> {
   if (!dir) { return }
   for (const entry of files.value) {
     const name = getFileName(entry.path)
-    const ext = mode.value === 'encrypt' ? `${name}.enc` : name.replace('.enc', '')
+    const ext = mode.value === 'encrypt'
+      ? `${name}.${ENCRYPTED_EXTENSION}`
+      : name.replace(new RegExp(`\\.${ENCRYPTED_EXTENSION}$`, 'i'), '')
     entry.outputPath = `${dir}/${ext}`
   }
 }
@@ -303,7 +307,7 @@ onUnmounted(() => {
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
       <!-- Left: File Area -->
       <div class="space-y-3">
-        <FileDropZone @files-selected="addFiles" :accepted-extensions="['.mp4', '.mkv', '.avi', '.mov', '.wmv', '.flv', '.webm', '.m4v', '.3gp', '.enc']" />
+        <FileDropZone @files-selected="addFiles" :accepted-extensions="PLAYER_EXTENSIONS_DOTTED" />
 
         <!-- Directory Scan Button -->
         <button

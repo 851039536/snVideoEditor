@@ -193,21 +193,8 @@ export function clearFfmpegProc(proc: ChildProcess): void {
 
 // ---- Shared utilities ----
 
-/**
- * Check if a codec string refers to a GPU-accelerated encoder.
- * 渲染进程侧在 src/renderer/src/utils/codec.ts 中有同逻辑副本，保持一致。
- */
-export function isGpuCodec(codec: string): boolean {
-  return codec.includes('nvenc') || codec.includes('qsv')
-}
-
-/**
- * Check if a codec string refers to VP9 encoder.
- * 渲染进程侧在 src/renderer/src/utils/codec.ts 中有同逻辑副本，保持一致。
- */
-export function isVp9Codec(codec: string): boolean {
-  return codec.includes('vp9')
-}
+// 编解码器判断实现已收敛至 @shared/codec（双进程单一数据源），此处转出以兼容既有导入方
+export { isGpuCodec, isVp9Codec } from '@shared/codec'
 
 // ---- Shared interfaces ----
 export interface ProgressCallback {

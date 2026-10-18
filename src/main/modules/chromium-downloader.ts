@@ -11,6 +11,8 @@ import {
   timeToSeconds
 } from './ffmpeg-shared'
 import { DEFAULT_UA } from './download'
+import { formatSpeed } from '@shared/format'
+import { formatDuration } from '@shared/time'
 
 // ─── 类型 ────────────────────────────────────────────────────────────────────
 
@@ -118,15 +120,6 @@ async function chromiumFetch(
 
   const arrayBuffer = await resp.arrayBuffer()
   return { body: Buffer.from(arrayBuffer), status: resp.status }
-}
-
-/** 将 bytes/sec 格式化为可读速度字符串（字节口径 MB/s，与常见下载工具一致） */
-function formatSpeed(bytesPerSec: number): string {
-  if (bytesPerSec <= 0) { return '' }
-  if (bytesPerSec >= 1024 ** 3) { return `${(bytesPerSec / 1024 ** 3).toFixed(2)} GB/s` }
-  if (bytesPerSec >= 1024 ** 2) { return `${(bytesPerSec / 1024 ** 2).toFixed(1)} MB/s` }
-  if (bytesPerSec >= 1024) { return `${(bytesPerSec / 1024).toFixed(0)} KB/s` }
-  return `${bytesPerSec.toFixed(0)} B/s`
 }
 
 // ─── 主流程：Chromium 下载分片 → ffmpeg 本地转码 ─────────────────────────────
@@ -276,9 +269,7 @@ export async function downloadViaChromium(
           opts.onProgress({
             percent: Math.min(segPercent, 99),
             speed: formatSpeed(rateBytesPerSec),
-            eta: etaSec > 0
-              ? `${Math.floor(etaSec / 60)}:${String(etaSec % 60).padStart(2, '0')}`
-              : '',
+            eta: etaSec > 0 ? formatDuration(etaSec) : '',
             phase: 'download'
           })
           lastReportTime = now

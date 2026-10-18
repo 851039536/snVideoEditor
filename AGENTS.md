@@ -29,6 +29,12 @@ src/
 ├── preload/                  # contextBridge 安全 API
 │   ├── index.ts              # electronAPI 定义（类型 + 桥接实现）
 │   └── index.d.ts            # TypeScript 全局类型声明（ElectronAPI 接口）
+├── shared/                   # 双进程共享纯函数层（别名 @shared，禁止 import electron/vue/DOM）
+│   ├── codec.ts              # isGpuCodec / isVp9Codec
+│   ├── time.ts               # secondsToHMS / secondsToTimecode / formatDuration / parseTimeInput
+│   ├── format.ts             # formatSize / formatSpeed
+│   ├── math.ts               # clamp / swapArrayElements
+│   └── mediaExt.ts           # 音视频/文本扩展名白名单 + isVideoFile / isAudioFile / isEncryptedFile
 └── renderer/src/
     ├── views/                # 页面视图（每个功能一个子目录）
     │   ├── SplitMerge/       # 视频分割与合并（SplitMergeView + ClipList）
@@ -49,10 +55,12 @@ src/
     │   └── settings.ts       # 设置（主题、压缩预设、密码记忆）
     ├── types/                # 共享类型定义
     │   └── file.ts           # ClipItem / VideoMeta（重新导出 preload 中的 VideoMeta）
-    ├── utils/                # 共享工具函数（禁止在视图组件中内联定义）
-    │   ├── time.ts           # secondsToHMS / hmsToSeconds / formatDuration
-    │   ├── math.ts           # clamp
-    │   └── format.ts         # formatSize / getFileName
+    ├── utils/                # 共享工具函数（禁止在视图组件中内联定义；原语实现统一在 @shared）
+    │   ├── time.ts           # re-export @shared/time
+    │   ├── math.ts           # re-export @shared/math
+    │   ├── codec.ts          # re-export @shared/codec
+    │   ├── dom.ts            # isTypingTarget（快捷键输入元素守卫）
+    │   └── format.ts         # formatSize(转出) / getFileName / getBaseName / toFileUrl / joinOutputPath
     ├── router/
     │   └── index.ts          # Hash 路由（createWebHashHistory）
     └── assets/

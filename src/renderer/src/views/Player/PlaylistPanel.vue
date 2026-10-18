@@ -3,6 +3,7 @@
 import { ref, computed, watch, nextTick, onMounted } from 'vue';
 import { Lock, FileVideo, X, GripVertical, FolderSync, FolderOpen, Search } from 'lucide-vue-next';
 import { formatSize, getFileName } from '@/utils/format';
+import { PLAYER_EXTENSIONS_DOTTED } from '@shared/mediaExt';
 import type { PlayerEntry } from './types';
 import FileDropZone from '@/components/FileDropZone.vue';
 
@@ -91,8 +92,7 @@ const lastFolderName = computed((): string => {
   if (!path) {
     return '';
   }
-  const parts = path.replace(/[/\\]+$/, '').split(/[/\\]/);
-  return parts[parts.length - 1] || path;
+  return getFileName(path.replace(/[/\\]+$/, '')) || path;
 });
 
 // 父组件整体替换 files 引用（clearList / rescanLastFolder）时重置搜索词
@@ -136,7 +136,7 @@ async function selectPlayerFiles(): Promise<string[]> {
   <div class="space-y-3">
     <!-- File Drop -->
     <FileDropZone
-      :accepted-extensions="['.mp4', '.mkv', '.avi', '.mov', '.wmv', '.flv', '.webm', '.m4v', '.3gp', '.enc']"
+      :accepted-extensions="PLAYER_EXTENSIONS_DOTTED"
       :custom-select-func="selectPlayerFiles"
       @files-selected="(p: string[]) => emit('addFiles', p)"
     />

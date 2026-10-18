@@ -16,6 +16,7 @@ import { useSplitMerge } from '@/composables/useSplitMerge'
 import { secondsToHMS } from '@/utils/time'
 import { formatSize, getFileName, toFileUrl } from '@/utils/format'
 import { clamp, swapArrayElements } from '@/utils/math'
+import { AUDIO_EXTENSIONS_DOTTED, isAudioFile } from '@shared/mediaExt'
 import type { AudioMeta } from '@/types/file'
 
 const store = useProgressStore()
@@ -26,7 +27,6 @@ const mode = toRef(toolSettings, 'audioSplitMode')
 
 // ---- 文件 ----
 const files = ref<string[]>([])
-const AUDIO_EXTENSIONS = ['.mp3', '.aac', '.flac', '.wav', '.ogg', '.m4a', '.wma', '.opus']
 
 // ---- 音频元数据与播放器 ----
 const audioMeta = ref<AudioMeta | null>(null)
@@ -217,8 +217,7 @@ async function onReplaceDrop(e: DragEvent): Promise<void> {
   const droppedFiles = e.dataTransfer?.files
   if (!droppedFiles || droppedFiles.length === 0) { return }
   const first = droppedFiles[0]
-  const ext = first.name.toLowerCase().slice(first.name.lastIndexOf('.'))
-  if (!AUDIO_EXTENSIONS.includes(ext)) {
+  if (!isAudioFile(first.name)) {
     errorMsg.value = '请拖入音频文件'
     return
   }
@@ -320,7 +319,7 @@ onUnmounted(() => {
     <div v-if="mode === 'split'" class="space-y-3">
       <FileDropZone
         v-if="files.length === 0"
-        :accepted-extensions="AUDIO_EXTENSIONS"
+        :accepted-extensions="AUDIO_EXTENSIONS_DOTTED"
         :custom-select-func="selectAudioFiles"
         @files-selected="addFiles"
       />
@@ -491,7 +490,7 @@ onUnmounted(() => {
 
       <!-- 外部文件 -->
       <FileDropZone
-        :accepted-extensions="AUDIO_EXTENSIONS"
+        :accepted-extensions="AUDIO_EXTENSIONS_DOTTED"
         :custom-select-func="selectAudioFiles"
         @files-selected="addFiles"
       />

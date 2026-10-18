@@ -5,6 +5,7 @@ import { Folder, Zap, Plus, Trash2, Play, Square } from 'lucide-vue-next'
 import ProgressPanel from '@/components/ProgressPanel.vue'
 import { useProgressStore } from '@/stores/progress'
 import { secondsToHMS } from '@/utils/time'
+import { getBaseName } from '@/utils/format'
 import { useSpeedBatch } from '@/composables/useSpeedBatch'
 import { useSpeedPreview } from '@/composables/useSpeedPreview'
 
@@ -64,7 +65,7 @@ const canOperate = computed((): boolean => {
 // ---- 操作 ----
 
 async function selectOutputPath(): Promise<void> {
-  const name = props.inputFile.split(/[/\\]/).pop()?.replace(/\.[^.]+$/, '') || 'output'
+  const name = getBaseName(props.inputFile) || 'output'
   const path = await window.electronAPI.selectSavePath(`${name}_speed${speedFactor.value}x.mp4`, 'mp4')
   if (path) {
     outputDir.value = path

@@ -1,6 +1,8 @@
+// 播放前的加密文件就地解密：校验 .enc 后缀并输出到临时目录
 import * as fs from 'fs'
 import * as path from 'path'
 import { decryptFile } from './crypto'
+import { isEncryptedFile } from '@shared/mediaExt'
 
 /**
  * Decrypt an encrypted video file to a temporary location for playback.
@@ -26,12 +28,12 @@ export async function decryptForPlayback(
   }
 
   // Verify the file looks like an encrypted file (has .enc suffix)
-  if (path.extname(input).toLowerCase() !== '.enc') {
+  if (!isEncryptedFile(input)) {
     throw new Error('不是加密视频文件（缺少 .enc 扩展名）')
   }
 
   // Generate temp output path
-  const baseName = path.basename(input, '.enc')
+  const baseName = path.basename(input, path.extname(input))
   const tempName = `sn_player_${Date.now()}_${baseName}`
   const tempPath = path.join(tempDir, tempName)
 
