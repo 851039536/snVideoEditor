@@ -132,16 +132,53 @@ wrapOperation<TOpts>(channel, lockType, progressType, (opts, onProgress) => {
 ## 加密格式（crypto.ts）
 
 - 算法：`aes-256-ctr`
-- 密钥派生：PBKDF2（password + 16B salt, 100000 次迭代, SHA-256）→ 32B key
-- 文件格式：64B 头部（16B IV + 16B salt + 32B 保留） + 密文
-- 解密时从头部提取 IV 和 salt 重建密钥
-- 流式处理（64KB chunks），支持大文件
+- 密钥派生：PBKDF2（password + 16B salt, **10 次迭代**, SHA-256）→ 32B key
+- 文件格式：64B 头部（16B IV + 16B salt + 1B 版本号 `0x02` + 31B 保留） + 密文
+- 解密时从头部提取 IV、salt 和版本号，版本号必须为 `0x02`
+- 流式处理（256KB chunks），支持大文件与原子写入
 - 密码最少 4 字符，加密模式需确认密码
+
+## 跨项目联动（SnPlayer）
+
+本项目的 `.enc` 格式与 APP **SnPlayer** 共用，改动加密相关代码必须双向同步。
+
+| 项目 | GitHub | 本地路径 |
+| ---- | ------ | -------- |
+| 桌面端 snVideoEditor | https://github.com/851039536/snVideoEditor | `E:\demo\desktop\snVideoEditor` |
+| APP SnPlayer | https://github.com/851039536/SnPlayer | `E:\demo\app\sn-player` |
+
+共享契约（不得单方面修改）：
+
+- 64B 文件头：`0~15` IV、`16~31` Salt、`32` 版本号 `0x02`、`33~63` 全零
+- PBKDF2-HMAC-SHA256，**10 次迭代**，派生 32B key
+- 默认密码：`SN-Video-Editor-2026-Default-Key!`
+- AES-256-CTR，密文从偏移 64 开始；计数器 = IV + 字节偏移 / 16（大端）
+- 密文必须是连续 CTR 流，不允许插入分块头；并行处理必须 16 字节对齐
+
+联动要求：
+
+1. 修改上述任一参数、头部布局或计数器语义，必须同时修改两个仓库，并在同一次联动变更中完成。
+2. 新增格式版本时，双方必须同时支持旧版本读取，并同步更新两个仓库的 `docs/encrypted-file-format.md`。
+3. 性能优化（分块大小、并行、进度、取消、原子写）不得改变字节级契约；完成后做双向回归：桌面加密 → APP 播放，APP 加密 → 桌面解密。
+4. 加密相关提交请在说明中标注联动影响，例如 `feat(crypto): ... (sync SnPlayer)`。
+5. 未完成对方仓库同步前，不要单独发布只改一端的加密变更。
+
+联动验收（每次加密改动至少覆盖）：
+
+- 桌面加密一个小文件 + 一个大文件（≥64MB），APP 能播放、拖动进度、导出；
+- APP 加密一个项目，桌面能解密并播放；
+- 确认生成文件头偏移 32 为 `0x02`，PBKDF2 为 10 次。
+
+加密相关文件：
+
+- 桌面端：`src/main/modules/crypto.ts`、`src/renderer/src/config/crypto.ts`、`docs/encrypted-file-format.md`
+- APP：`lib/config/crypto.dart`、`lib/utils/crypto_utils.dart`、`lib/services/crypto_service.dart`、`lib/services/crypto_isolate.dart`、`lib/services/parallel_crypto_scheduler.dart`
 
 ## 临时文件目录
 
 - 分割片段：`app.getPath('temp')/sn-video-clips/`，app 退出时 `rmSync` 清理
 - 解密预览：`<tempDir>/sn_preview_<timestamp>.mp4`，切换文件或组件卸载时清理
+- 加密/解密输出：`<输出路径>.part`，成功后原子 rename 到目标文件，失败/取消时清理
 
 ## 窗口架构
 

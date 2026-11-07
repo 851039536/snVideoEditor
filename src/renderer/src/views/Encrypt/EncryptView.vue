@@ -24,6 +24,7 @@ const mode = toRef(toolSettings, 'encryptMode')
 // Files
 const files = ref<CryptoEntry[]>([])
 const errorMsg = ref('')
+let processRunId = 0
 
 // ---- Video Player ----
 const { videoPlayer, isPlaying, currentTime, togglePlay, onVideoPlay, onVideoStop, onTimeUpdate, onVideoError, onVideoLoaded } = useVideoPlayer()
@@ -231,24 +232,35 @@ async function startProcess(): Promise<void> {
     return
   }
 
+  const runId = ++processRunId
   progressStore.start(mode.value === 'encrypt' ? 'encrypt' : 'decrypt')
 
   try {
     const batchFiles = files.value.map((f) => ({ input: f.path, output: f.outputPath }))
-    let result: { success: number; failed: string[] }
-    if (mode.value === 'encrypt') {
-      result = await window.electronAPI.batchEncrypt({ files: batchFiles, password: DEFAULT_ENCRYPT_KEY })
-    } else {
-      result = await window.electronAPI.batchDecrypt({ files: batchFiles, password: DEFAULT_ENCRYPT_KEY })
+    const result = mode.value === 'encrypt'
+      ? await window.electronAPI.batchEncrypt({ files: batchFiles, password: DEFAULT_ENCRYPT_KEY })
+      : await window.electronAPI.batchDecrypt({ files: batchFiles, password: DEFAULT_ENCRYPT_KEY })
+
+    if (runId !== processRunId) {
+      return
+    }
+
+    if (result.cancelled) {
+      progressStore.reset()
+      return
     }
 
     if (result.failed.length === 0) {
       progressStore.finish()
     } else {
-      errorMsg.value = `${result.failed.length} 个文件处理失败`
+      const first = result.failed[0]
+      errorMsg.value = `${result.failed.length} 个文件处理失败：${getFileName(first.input)}（${first.error}）`
       progressStore.reset()
     }
   } catch (e) {
+    if (runId !== processRunId) {
+      return
+    }
     errorMsg.value = e instanceof Error ? e.message : String(e)
     progressStore.reset()
   }

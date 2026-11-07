@@ -10,6 +10,12 @@ export interface ProgressInfo {
   currentFileName?: string;
 }
 
+export interface BatchCryptoResult {
+  success: number;
+  failed: { input: string; error: string }[];
+  cancelled: boolean;
+}
+
 export interface VideoMeta {
   duration: number;
   width: number;
@@ -237,12 +243,12 @@ const electronAPI = {
   batchEncrypt: (opts: {
     files: { input: string; output: string }[];
     password: string;
-  }): Promise<{ success: number; failed: string[] }> => ipcRenderer.invoke('crypto:batchEncrypt', opts),
+  }): Promise<BatchCryptoResult> => ipcRenderer.invoke('crypto:batchEncrypt', opts),
 
   batchDecrypt: (opts: {
     files: { input: string; output: string }[];
     password: string;
-  }): Promise<{ success: number; failed: string[] }> => ipcRenderer.invoke('crypto:batchDecrypt', opts),
+  }): Promise<BatchCryptoResult> => ipcRenderer.invoke('crypto:batchDecrypt', opts),
 
   decryptForPlayback: (input: string, password: string, tempDir: string): Promise<string> =>
     ipcRenderer.invoke('video:decryptForPlayback', input, password, tempDir),

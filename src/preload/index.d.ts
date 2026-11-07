@@ -8,6 +8,12 @@ export interface ProgressInfo {
   currentFileName?: string;
 }
 
+export interface BatchCryptoResult {
+  success: number;
+  failed: { input: string; error: string }[];
+  cancelled: boolean;
+}
+
 export interface VideoMeta {
   duration: number;
   width: number;
@@ -229,12 +235,12 @@ export interface ElectronAPI {
   batchEncrypt: (opts: {
     files: { input: string; output: string }[];
     password: string;
-  }) => Promise<{ success: number; failed: string[] }>;
+  }) => Promise<BatchCryptoResult>;
 
   batchDecrypt: (opts: {
     files: { input: string; output: string }[];
     password: string;
-  }) => Promise<{ success: number; failed: string[] }>;
+  }) => Promise<BatchCryptoResult>;
 
   decryptForPlayback: (input: string, password: string, tempDir: string) => Promise<string>;
 

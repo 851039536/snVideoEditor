@@ -336,32 +336,39 @@ function registerConvertHandlers(): void {
 
 // Encryption/Decryption handlers
 function registerCryptoHandlers(): void {
+  // 加解密可能处理超大文件，给足锁租期，避免 30s 默认值在任务运行中提前解锁
+  const CRYPTO_OPERATION_TIMEOUT_MS = 30 * 60 * 1000;
+
   wrapOperation<{ input: string; output: string; password: string }>(
     'crypto:encrypt',
     'crypto',
     'encrypt',
-    (opts, onProgress) => encryptFile({ ...opts, onProgress })
+    (opts, onProgress) => encryptFile({ ...opts, onProgress }),
+    CRYPTO_OPERATION_TIMEOUT_MS
   );
 
   wrapOperation<{ input: string; output: string; password: string }>(
     'crypto:decrypt',
     'crypto',
     'decrypt',
-    (opts, onProgress) => decryptFile({ ...opts, onProgress })
+    (opts, onProgress) => decryptFile({ ...opts, onProgress }),
+    CRYPTO_OPERATION_TIMEOUT_MS
   );
 
   wrapOperation<{ files: { input: string; output: string }[]; password: string }>(
     'crypto:batchEncrypt',
     'crypto',
     'encrypt',
-    (opts, onProgress) => batchProcessFiles(true, { ...opts, onProgress })
+    (opts, onProgress) => batchProcessFiles(true, { ...opts, onProgress }),
+    CRYPTO_OPERATION_TIMEOUT_MS
   );
 
   wrapOperation<{ files: { input: string; output: string }[]; password: string }>(
     'crypto:batchDecrypt',
     'crypto',
     'decrypt',
-    (opts, onProgress) => batchProcessFiles(false, { ...opts, onProgress })
+    (opts, onProgress) => batchProcessFiles(false, { ...opts, onProgress }),
+    CRYPTO_OPERATION_TIMEOUT_MS
   );
 }
 

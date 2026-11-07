@@ -38,10 +38,12 @@ export async function decryptForPlayback(
   const tempPath = path.join(tempDir, tempName)
 
   try {
+    // 播放预览使用独立 signal：不参与全局 crypto 取消，避免与批量任务互相中断
     await decryptFile({
       input,
       output: tempPath,
-      password
+      password,
+      signal: new AbortController().signal
     })
 
     if (!fs.existsSync(tempPath)) {
