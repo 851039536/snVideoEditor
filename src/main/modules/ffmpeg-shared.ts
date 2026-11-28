@@ -1,5 +1,5 @@
 import { app } from 'electron'
-import { spawn, spawnSync, type ChildProcess } from 'child_process'
+import { spawn, spawnSync, execSync, type ChildProcess } from 'child_process'
 import * as path from 'path'
 import * as fs from 'fs'
 
@@ -68,7 +68,6 @@ function resolveFfmpegPath(): string {
     }
   }
   try {
-    const { execSync } = require('child_process')
     const result = execSync(
       process.platform === 'win32' ? 'where ffmpeg 2>nul' : 'which ffmpeg 2>/dev/null',
       { encoding: 'utf-8', timeout: 5000 }
@@ -112,7 +111,6 @@ function resolveFfprobePath(): string {
     }
   }
   try {
-    const { execSync } = require('child_process')
     const result = execSync(
       process.platform === 'win32' ? 'where ffprobe 2>nul' : 'which ffprobe 2>/dev/null',
       { encoding: 'utf-8', timeout: 5000 }

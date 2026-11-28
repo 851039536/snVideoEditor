@@ -2,7 +2,7 @@
   "extends": "@electron-toolkit/tsconfig/tsconfig.web.json",
   "include": [
     "src/renderer/src/**/*",
-    "src/preload/index.ts",
+    "src/preload/**/*.ts",
     "src/shared/**/*"
   ],
   "compilerOptions": {

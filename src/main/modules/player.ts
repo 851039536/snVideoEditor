@@ -39,15 +39,15 @@ export async function decryptForPlayback(
 
   try {
     // 播放预览使用独立 signal：不参与全局 crypto 取消，避免与批量任务互相中断
-    await decryptFile({
+    const ok = await decryptFile({
       input,
       output: tempPath,
       password,
       signal: new AbortController().signal
     })
 
-    if (!fs.existsSync(tempPath)) {
-      throw new Error('解密失败：未生成输出文件')
+    if (!ok) {
+      throw new Error('解密未完成（可能已被取消）')
     }
 
     return tempPath

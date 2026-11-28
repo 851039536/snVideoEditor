@@ -1,0 +1,463 @@
+# 主进程 / preload / shared 三层优化清单（三轮制）
+
+> **审查范围**：`src/main/**`（22 文件，5872 行）、`src/preload/**`（2 文件，832 行）、`src/shared/**`（5 文件，200 行），合计约 6900 行
+> **审查日期**：2026-11-28
+> **审查方式**：只读静态审查，未修改任何代码，未执行构建
+> **不在范围**：`src/renderer/**`（仅在与主进程契约冲突处引用）、`node_modules`、构建产物
+> **规范基准**：仓库根 `AGENTS.md`（代码质量规则 / 文件组织 / IPC 架构 / 加密契约）
+
+---
+
+## 0. 总览
+
+### 0.1 规模与分布
+
+| 区域 | 文件数 | 行数 | 超标文件（>500 行） |
+| --- | :--: | :--: | --- |
+| `src/main/index.ts` | 1 | 781 | ✅ 781 |
+| `src/main/modules/` | 21 | 5091 | `download-queue.ts`(532) |
+| `src/preload/` | 2 | 832 | — |
+| `src/shared/` | 5 | 200 | — |
+
+`shared/` 层质量最高（职责单一、中文注释、无副作用）；`main/modules/` 单文件尚可但**横向重复严重**；`main/index.ts` 与 `preload/` 是问题集中区。
+
+### 0.2 五个关键结论
+
+1. **「spawn ffmpeg + 解析进度 + close + error」这套骨架被复制了 11 次**，且副本之间已出现语义漂移（`percent` 上限 99/100 不一、`eta` 字段有的放剩余秒数、有的放当前时间码）。这是本次审查最大的一块技术债，也是第二轮的核心目标。
+2. **进度回调存在三种互不兼容的结构**（`ProgressCallback` / `DownloadOptions.onProgress` / `QueueItem.progress`），`eta` 字段是全项目语义最混乱的字段。
+3. **类型契约有三份副本**：`ffmpeg-shared.ts` 的 `VideoMeta`、`preload/index.ts` 的 `VideoMeta`、`preload/index.d.ts` 的 `VideoMeta`；`QueueItem` 与 `QueueItemDTO` 已实际漂移。
+4. **`src/main` 不在任何类型检查门禁内**：`npm run typecheck` 只跑 `tsconfig.web.json`（renderer + preload + shared），`electron-vite build` 走 esbuild 不做类型检查。第二轮的大规模重组如果没有这项保护，风险会被放大一个量级。
+5. **取消机制有四套并存**（ffmpeg 全局可变布尔 / crypto `AbortController` / tts 模块布尔 / 下载队列逐项 `AbortController`），`operation:cancel` 用 `if-else` 分发——这是全项目第二容易被改坏的地方。
+
+### 0.3 建议执行顺序（与原顺序的差异）
+
+用户给的是「清理 → 结构 → 规范」。基于上述结论，建议**把 R3 的两项门禁前置**：
+
+```
+R1 清理冗余（低风险，先止血）
+  ↓
+R3-01 typecheck 覆盖 main + lint/format 接入（建立保护网）
+  ↓
+R2 结构优化（改 8~10 个文件，有编译期保护）
+  ↓
+R3 其余规范项（注释 / 日志 / 异常 / 接口 / 文档）
+```
+
+理由：R2-01（统一 ffmpeg 执行器）要动 8 个文件的错误路径和取消路径，而当前没有任何自动化手段能在改完后告诉你「哪里类型炸了」。先补门禁，成本 0.5 小时，收益覆盖后续全部轮次。若坚持原顺序也成立，但 R2 的每一项都必须手工回归 0.5 节列出的验证清单。
+
+### 0.4 每轮的统一产出模板
+
+每轮结束都要求 AI 按这个结构交付，避免「一大段重构后代码」不可控：
+
+```markdown
+### 第 N 轮：改了什么
+| 文件 | 变更摘要 | 行数变化 | 对应清单 ID |
+### 为什么改
+（逐条对应到清单 ID + 规范条款，不写"为了更优雅"）
+### 风险与回归点
+（哪条链路可能坏、如何在 5 分钟内验证、出问题怎么回滚）
+### 本轮没做的事
+（明确列出推迟项及原因，避免"顺手改"扩大 diff）
+```
+
+### 0.5 回归验证清单（每轮至少覆盖相关项）
+
+| # | 场景 | 观察点 |
+| --- | --- | --- |
+| 1 | 加密 → 播放器播放 → 解密 | 输出头 64B、偏移 32 为 `0x02`、PBKDF2 仍为 10 次 |
+| 2 | 分割 / 合并 / 变速合并 | `forceReencode` 路径、`_concat_list_*.txt` 不残留 |
+| 3 | 压缩（单文件 + 批量） | 2-pass 的 `ffmpeg2pass-0.log` 不残留；NVENC 回退三级（**在无 GPU 机器上必跑一次**） |
+| 4 | GIF 两遍流程 | 调色板临时 PNG 在成功/失败/取消三种情况下都清理 |
+| 5 | 缩略图 | 取消时 `frames/`、`frames.txt`、`sprite.jpg` 清理干净 |
+| 6 | 下载队列 | 暂停/恢复/重试/清空/重启恢复（旧 `download-queue.json` 仍可读） |
+| 7 | 网页解析 | m3u8 拦截、cookies 返回、连续两次解析互不污染 |
+| 8 | TTS 批量 | 取消后 `failed` 计数正确、预览目录被清理 |
+| 9 | 并发锁 | 一个操作运行中触发第二个操作，应立刻报「另一个操作正在运行」 |
+| 10 | 进度面板 | 运行中切页再切回、完成后终态不冻结（见 AGENTS 进度监听器生命周期） |
+
+---
+
+## 第一轮：清理冗余
+
+> 目标：删除无用代码、重复字面量、调试残留、过期注释。**原则：只做删除与合并，不引入新抽象、不改变行为**。任何一条如果会导致行为变化，降级到第二轮。
+
+### R1-01 删除 `preload/index.ts` 顶部 65 行重复类型声明
+- **位置**：`src/preload/index.ts:3-65`（`ProgressInfo` / `BatchCryptoResult` / `VideoMeta` / `AudioMeta` / `FileInfo` / `QueueStatusType` / `QueueItemDTO` / `QueueStatusDTO`）
+- **改什么**：这 8 个 interface 与 `src/preload/index.d.ts:1-71` 逐字重复。删除 `index.ts` 中的副本，改为 `import type { ... } from './index.d'`（或新建 `src/preload/types.ts` 作为唯一来源，`index.d.ts` 只做 re-export + `declare global`）。
+- **为什么改**：两份契约已实际漂移——`index.d.ts` 有 `HistoryEntry`、`TtsVoicePreset`，`index.ts` 没有；`index.ts:406-426` 的 `checkDownloadDuplicate` / `getDownloadHistory` 用内联字面量重复描述 `HistoryEntry`。这种漂移**没有任何编译期信号**，只能靠人工比对。
+- **风险**：低。`index.ts` 本身不消费这些类型（只导出），删除不影响运行时。唯一注意点：`.d.ts` 里 `declare global` 的部分不能直接 `import`，需确认 TS 对 `import type './index.d'` 的解析（建议直接用 `types.ts` 方案，最稳）。
+- **验证**：`npm run typecheck` 通过；dev 启动后任意调用一个 IPC（如 `getTempDir`）正常。
+
+### R1-02 删除 3 处冗余的动态 `import('electron')`
+- **位置**：`src/main/index.ts:596`、`602`、`608`
+- **改什么**：三处 `const { shell } = await import('electron')` 删除，直接用文件顶部第 1 行已静态导入的 `shell`。
+- **为什么改**：模块已在顶部导入，动态导入纯属历史遗留；`shell` 是轻量同步 API，动态导入没有任何收益，只增加 `async` 噪音和打包分析负担。
+- **风险**：极低。唯一副作用是这三个 handler 不再需要 `async`（可保留 `async` 不动，减少 diff）。
+- **验证**：打开文件夹 / 打开文件 / 在资源管理器中显示，三个按钮各点一次。
+
+### R1-03 删除 `toFileUrl` 中的无效 replace，并复用渲染端实现
+- **位置**：`src/main/modules/ffmpeg-thumbnails.ts:222-225`
+- **改什么**：`.replace(/^([A-Za-z]):/, '$1:')` 是把 `C:` 替换成 `C:`，**空操作**。删除该链式调用。同时该函数与 `src/renderer/src/utils/format.ts` 的 `toFileUrl` 逻辑重复，若第二/三轮做 `shared` 收敛可一并下沉到 `@shared/format`。
+- **为什么改**：死代码；且盘符正则的存在会让人误以为"这里处理过 Windows 路径"，属于误导性代码（比无用代码更贵）。
+- **风险**：零（空操作）。
+- **验证**：缩略图生成后 `spriteUrl` / `vttUrl` 仍能在播放器里加载。
+
+### R1-04 删除函数内的 `require('child_process')`
+- **位置**：`src/main/modules/ffmpeg-shared.ts:71`、`115`
+- **改什么**：两处 `const { execSync } = require('child_process')` 删除，改为文件顶部已导入的模块（`import { spawn, spawnSync, execSync } from 'child_process'`）。
+- **为什么改**：同一模块重复导入；混用 `require` 与 ESM import 在 `moduleResolution: bundler` 下容易在打包后出现「字段为 undefined」的偶发问题。
+- **风险**：低。注意 `import * as` 改为具名导入后 `execSync` 需同步补进顶部导入列表。
+- **验证**：故意设一个错误的 `FFMPEG_PATH`，确认 fallback 链仍能走到 PATH 分支（日志会打印最终路径）。
+
+### R1-05 移除 `Promise.allSettled` 包裹同步清理
+- **位置**：`src/main/modules/ffmpeg-speed.ts:290-302`
+- **改什么**：`await Promise.allSettled(tempFiles.map(f => { try { existsSync && unlinkSync; return true } catch { return false } }))` → 直接 `for (const f of tempFiles) { try { fs.rmSync(f, { force: true }) } catch { /* ignore */ } }`。
+- **为什么改**：回调是**同步**的，`allSettled` 拿到的是 `Promise<boolean>` 数组但结果被丢弃，属于"看起来异步其实同步"的伪异步；`existsSync` + `unlinkSync` 也是 `rmSync({force:true})` 的手写等价物。
+- **风险**：低。`rmSync` 对不存在路径在 `force: true` 下不抛错，语义等价且少一次 stat。
+- **验证**：变速合并成功后临时片段清空；中途取消后同样清空。
+
+### R1-06 删除解密后的存在性复检
+- **位置**：`src/main/modules/player.ts:49-51`
+- **改什么**：删除 `if (!fs.existsSync(tempPath)) throw ...`。
+- **为什么改**：`decryptFile()` 返回 `true` 的充要条件是 `rename` 成功（`crypto.ts:187`），即文件必然存在。这段是**不可达分支**，还会误导后续维护者以为解密可能"成功但没有产物"。
+- **风险**：零。真正的失败已由 `decryptFile` 抛出并走 `catch` 清理。
+- **验证**：错误密码 / 损坏 `.enc` 两种情况仍能给出对应中文错误。
+
+### R1-07 `acquireLock` 去掉恒真返回值
+- **位置**：`src/main/modules/lock.ts:28-44`（`return true`）、调用点 `src/main/index.ts:133`
+- **改什么**：返回类型改为 `void`，删除 `return true`。
+- **为什么改**：函数要么抛 `LockTimeoutError` 要么成功，返回值恒为 `true`，所有调用点都忽略它——一个永远为真的 boolean 会让人误以为存在"拿不到锁但也不抛错"的分支。
+- **风险**：低。若有外部（渲染端）依赖该值则立刻编译报错，易于发现。
+- **验证**：并发触发两个操作，第二个仍抛超时错误。
+
+### R1-08 修正 `ffmpeg.ts` 头部过期说明
+- **位置**：`src/main/modules/ffmpeg.ts:1-12`
+- **改什么**：模块清单补上 `ffmpeg-speed.ts` / `ffmpeg-color.ts` / `ffmpeg-convert.ts`，并把"barrel re-export for backward compatibility"改为如实描述（该文件仍承载 `splitVideo` / `mergeVideos` / `getVideoMeta` / `getAudioMeta` / `getAvailableEncoders` 共 418 行实现）。
+- **为什么改**：注释声称是纯转发层，实际是本层最大的实现文件之一；后续任何人按注释判断"这里只改导出"都会踩坑。AGENTS 明确禁止"过期注释"。
+- **风险**：零（仅注释）。
+- **验证**：无运行时影响。
+
+### R1-09 临时目录字符串三处合一
+- **位置**：`src/main/index.ts:56`、`src/main/index.ts:768`、`src/main/modules/ffmpeg-speed.ts:230`
+- **改什么**：`join(app.getPath('temp'), 'sn-video-clips')` 出现三次。在一处（建议 `ffmpeg-shared.ts` 或新建 `paths.ts`）定义 `const TEMP_CLIPS_DIR_NAME = 'sn-video-clips'` + `getTempClipsDir()`，其余引用。
+- **为什么改**：`window-all-closed` 的清理路径与 `getTempClipsDir` 是**两套独立维护的路径拼接**，改一处忘一处会导致退出时不清理、磁盘残留。
+- **风险**：低。`ffmpeg-speed.ts` 需要 `app.getPath` 可用（同为主进程，无问题）。
+- **验证**：跑一次变速合并，退出应用后 `%TEMP%\sn-video-clips` 不存在。
+
+### R1-10 用 `path.basename` 替换手写文件名解析
+- **位置**：`src/main/modules/download-queue.ts:99-101`、`src/main/modules/download-queue-persist.ts:58-59`
+- **改什么**：`opts.output.replace(/\\/g, '/').split('/')` 取末段 → `path.basename(...)`；兜底值 `'download.mp4'` 提成常量。
+- **为什么改**：同一段手写路径解析出现两次，且 `path` 模块在这两个文件里都已导入；手写版本对 `D:\a\b\`（尾分隔符）会取到空串，与 `path.basename` 行为不一致。
+- **风险**：低。唯一可见差异是尾分隔符场景的兜底文件名，属于修正。
+- **验证**：入队一个 `D:\Videos\` 形态的 output，`fileName` 不为空。
+
+### R1-11 扩展名判断改为引用 `@shared/mediaExt`
+- **位置**：`src/main/modules/ffmpeg-convert.ts:30`（`AUDIO_FORMATS`）、`src/main/modules/tts.ts:203-206`（手写 `.md` / `.markdown`）
+- **改什么**：`AUDIO_FORMATS` 改用 `AUDIO_EXTENSIONS`；TTS 的 Markdown 判断改用 `TEXT_EXTENSIONS`（或加一个 `isMarkdownFile`）。
+- **为什么改**：`@shared/mediaExt` 的存在意义就是「主进程与渲染端扩展名单一数据源」。现在主进程又自建了一份，新增格式（如 `m4b`）时必然漏改一处。
+- **风险**：低。注意 `AUDIO_FORMATS` 目前**不含** `m4a` / `wma` / `opus`（`AUDIO_EXTENSIONS` 含），直接替换会改变目标格式判断范围——需先确认格式转换页是否支持这些输出，**若不确定则保留原集合，只加注释说明差异原因**。
+- **验证**：转 mp3/flac/wav 正常；mp4 转 m4a 的行为与改动前一致（或明确记录为已修复）。
+
+### R1-12 GIF 模块两处小冗余
+- **位置**：`src/main/modules/ffmpeg-gif.ts:48-52`、`89-99`
+- **改什么**：(a) `qualityMap` 提到模块级常量；(b) `paletteProc.on('close')` 的取消/失败分支补 `setFfmpegProc(null)`（现在只有 `gifProc` 的 close 会清）。
+- **为什么改**：(a) 每次调用重建对象，无意义；(b) 调色板阶段失败后 `currentProc` 仍指向已退出进程，下一次 `cancelFfmpegOperation()` 会对死进程 `taskkill`，属残留引用。
+- **风险**：低。(b) 建议直接用 `clearFfmpegProc(paletteProc)`（该 helper 就是为这个场景写的，`ffmpeg-shared.ts:188`），与本文件后续迁移保持一致。
+- **验证**：GIF 转换中取消、以及故意传非法输入让调色板失败，两种情况下再次取消不报错。
+
+### R1-13 清理调试残留与无信息量的 catch
+- **位置**：`src/main/modules/chromium-downloader.ts:404-406`、`src/preload/index.ts:456-460`
+- **改什么**：(a) `proc.stderr.on('error')` 里只 `console.error` 的实现，改为把错误拼进后续 reject 的 message（或至少带上 url）；(b) preload 的 `catch (error) { console.error(error) }` 改为带前缀的明确错误（`[preload] contextBridge 暴露失败`），并考虑保留原始 error 的 `message`。
+- **为什么改**：这两处是典型的"调试期留下的输出"，既不是结构化日志，也无法在用户机器上定位问题；preload 静默吞掉 `exposeInMainWorld` 失败会导致整个 `window.electronAPI` 为 `undefined`，而用户只能看到"点了没反应"。
+- **风险**：低。日志文案改动不影响逻辑。
+- **验证**：正常启动无异常输出；临时把 channel 名改错时能立刻看出 preload 暴露失败。
+
+### R1-14 stderr 累积改为环形尾部保留
+- **位置**：`src/main/modules/ffmpeg.ts:102`、`218`；`ffmpeg-compress.ts:180`；`ffmpeg-convert.ts:73`；`ffmpeg-color.ts:110`；`ffmpeg-gif.ts:85`、`ffmpeg-speed.ts:113`
+- **改什么**：这些数组全量 push 整个 stderr，只在报错时取 `.slice(-500)`。改为只保留尾部（如 200 行 / 8KB），与 `chromium-downloader.ts:365-374` 已有的 `MAX_STDERR_LINES` 做法统一。
+- **为什么改**：长任务（1 小时 4K 转码）stderr 可达数十 MB，纯占内存且永远只用最后 500 字符；同时"有的模块限长、有的不限"本身就是不一致。
+- **风险**：低。`extractErrorSummary` 依赖"错误行+上下文"，尾部长截断需保留足够行数（建议 ≥200 行），否则会丢失 NVENC 错误上下文。
+- **验证**：压缩一个长视频并故意让编码失败（如写只读目录），错误信息仍包含驱动/编码器关键行。
+
+---
+
+## 第二轮：结构优化
+
+> 目标：拆分过长函数、提取公共逻辑、统一命名与返回值。**原则：一次只搬一个"骨架"，搬完立刻回归**。R2-01 与 R2-10 不要在同一批里做。
+
+### R2-01 抽取统一的 ffmpeg 执行器（最高价值）
+- **位置**：11 份同构骨架
+  - `ffmpeg.ts:81-149`（split）、`176-273`（merge）
+  - `ffmpeg-compress.ts:168-231`（`runCompressPass`）
+  - `ffmpeg-convert.ts:63-130`
+  - `ffmpeg-color.ts:77-162`
+  - `ffmpeg-gif.ts:86-190`（两段）
+  - `ffmpeg-speed.ts:66-161`
+  - `ffmpeg-thumbnails.ts:35-88`、`129-245`（两段）
+  - `chromium-downloader.ts:329-434`
+- **改什么**：在 `ffmpeg-shared.ts` 新增一个 `runFfmpeg(args, opts)`：负责 `spawn` → `setFfmpegProc` → 从 stderr 提取 `Duration:` → `parseProgressLine` → 限幅百分比 → `close` 分支（`isCancelled` / `code===0` / 失败取 stderr 尾部）→ `error` 分支 → 统一返回 `{ ok, stderrTail }`。各模块只保留「参数构建」和「结果解读」。
+- **为什么改**：这 11 份副本已经**语义漂移**：`percent` 上限有的 99 有的 100；取消判断有的用 `isCancelled`、有的用 `isCancelled || wasProcCancelled`、有的用 `abortSignal.aborted`；`setFfmpegProc(null)` 与 `clearFfmpegProc(proc)` 混用（见 R3-06）。任何一处进度/取消 bug 都需要改 11 遍，且必然漏改。
+- **风险**：**高**——一次触及 8 个文件、所有操作的错误路径。建议：先抽 `runFfmpeg` 但**只迁移 2 个最简单模块**（convert、color），跑通验证清单 #2/#3 后再迁移其余；每迁一个提交一次。若中途出现"进度卡住/取消不生效"，按模块回滚，不要回滚整批。
+- **验证**：0.5 节 #2~#5 全跑；外加"任务运行中关闭窗口"（`sendProgress` 的 sender 已销毁路径）。
+
+### R2-02 三份 ffprobe 探测合一
+- **位置**：`ffmpeg.ts:156-172`（`probeDuration`）、`277-332`（`getVideoMeta`）、`345-399`（`getAudioMeta`）
+- **改什么**：抽 `probeMedia(filePath): Promise<{ format, streams }>`，再由 `getVideoMeta` / `getAudioMeta` / `probeDuration` 做字段映射。
+- **为什么改**：`getVideoMeta` 与 `getAudioMeta` 除「找 video/audio stream」和「字段名」外逐行相同（约 50 行 × 2）；`probeDuration` 是同一调用的极简版。三份都在处理 `-print_format json`、code 非 0、`JSON.parse` 失败、`spawn error` 四类异常。
+- **风险**：中。`getVideoMeta` 被渲染端多处依赖（播放器、压缩、分割），字段缺失会直接让 UI 显示 `NaN`/`0`。改动后必须肉眼比对同一文件的元数据（时长/宽高/码率/codec/size 六项）。
+- **验证**：对 mp4 / mkv / 纯音频 / 损坏文件四种输入各调一次，返回值与改动前一致。
+
+### R2-03 `splitVideo` / `mergeVideos` 共用模板
+- **位置**：`ffmpeg.ts:81-149`、`176-273`
+- **改什么**：两者差异只有「concat 列表文件的创建/清理」和「总时长来源（参数 vs 逐段探测）」。抽 `runWithProgressTemplate` 后，merge 只保留列表文件生命周期（建议用 `try/finally` 而不是在 `close` 与 `error` 两个分支各清一次，现在 `241-243` 与 `267-269` 是重复的）。
+- **为什么改**：并发的两个分支清理逻辑重复；`_concat_list_*.txt` 若因进程崩溃未清理会留在用户输出目录（`path.dirname(opts.output)`），污染用户文件。
+- **风险**：中。concat 列表是 `-safe 0` 的绝对路径列表，路径含单引号时本来就会失败（既有问题，不在本轮修）。
+- **验证**：合并 3 段含中文/空格路径的视频；故意让合并失败，确认输出目录无 `_concat_list_*` 残留。
+
+### R2-04 `file.ts` 六个选择器收敛
+- **位置**：`src/main/modules/file.ts:60-162`（`selectVideoFiles` / `selectSingleVideoFile` / `selectPlayerFiles` / `selectAudioFiles` / `selectTextFiles` / `selectDirectory`）
+- **改什么**：抽 `pickPaths(win, { title, filters, properties })` → `string[]`，六个导出函数各剩 3~5 行；四个 `*_FILTERS` 用 `buildFilters(name, exts)` + 公共的「所有文件」项组合。
+- **为什么改**：六份「取焦点窗口 → 空则返回空 → showOpenDialog → canceled ? [] : filePaths」完全同构（约 100 行）。同时 `scanVideoFiles` 之类用 `new Set(VIDEO_FILTERS[0].extensions)` 依赖"过滤器数组第 0 项"这个隐式约定，改成直接传 `VIDEO_EXTENSIONS` 更稳。
+- **风险**：低。各对话框的标题与默认过滤器顺序必须逐字保留（用户可见文案）。
+- **验证**：六个入口各点一次，对话框标题/过滤器与改动前一致。
+
+### R2-05 `resolveFfmpegPath` / `resolveFfprobePath` 合一
+- **位置**：`src/main/modules/ffmpeg-shared.ts:47-86`、`91-130`
+- **改什么**：`resolveBinary({ envVar, pkgName, exeName })`，返回路径；两个导出函数各一行调用。顺带把 env 分支也过一遍 `canExecute`（现在 `48`/`92` 只用 `existsSync`，与后续分支校验强度不一致）。
+- **为什么改**：两段各 40 行、差异只有 5 个字符串常量。这是 AGENTS「FFmpeg 二进制解析策略」的唯一实现点，将来加第三个二进制（如 `ffplay`）会再复制一份。
+- **风险**：中。这是应用能否启动的关键路径，改错会直接"找不到 FFmpeg"。**必须**在以下四种环境各验证一次：① 正常装包后；② 设置 `FFMPEG_PATH`；③ 删除 `node_modules/ffmpeg-static`；④ 打包后（`app.asar.unpacked` 分支）。
+- **验证**：四种环境启动都能拉到视频元数据。
+
+### R2-06 `main/index.ts` 按域拆分手写注册块
+- **位置**：`src/main/index.ts`（781 行，AGENTS 硬阈值 500）
+- **改什么**：拆为 `src/main/ipc/{app,file,media,download,webpaths,tts,window}.ts`，`index.ts` 只保留窗口创建 + 生命周期 + 依次调用 `register*`。当前注册块里至少有 6 处**域错位**：
+  - `file:delete` 在 `registerAppHandlers`（`630-639`）
+  - `audio:getMeta` 在 `registerSplitMergeHandlers`（`208-210`）
+  - `file:selectTextFiles` / `file:scanTextFiles` 在 `registerTtsHandlers`（`652-658`）
+  - `webpaths:*`（5 个）、`download:*history*`（4 个）、`dialog:confirm`、`video:fetchPageM3u8Browser`、`video:fetchM3u8Variants` 全在 `registerDownloadHandlers`（`495-586`）
+- **为什么改**：找某个通道要读 781 行；且"域"和"文件"不对应时，新增通道必然加到错误的位置。拆分后每个文件 60~120 行，符合 AGENTS 的理想区间。
+- **风险**：中低。**通道名和顺序不能变**（preload 侧硬编码），仅移动注册位置；`registerDownloadHandlers` 里有 `DownloadQueueManager.getInstance()` 的初始化与回调绑定，迁移时注意初始化时序（`loadFromDisk()` 在 `whenReady` 里，必须仍在窗口创建前）。
+- **验证**：所有页面各点一次主要操作；下载队列重启恢复；`dialog:confirm` 弹窗正常。
+
+### R2-07 消除 `wrapOperation` 的内联泛型与样板 lambda
+- **位置**：`src/main/index.ts:197-206`、`212-226`、`235-261`、`266-290`、`295-313`、`318-334`、`342-372`、`381-397`、`488-492`、`660-668`
+- **改什么**：(a) 各模块导出的 `*Options` 类型直接用 `Omit<CompressOptions,'onProgress'>` 等，不再在 `index.ts` 里重抄一遍字段；(b) `executor(opts, onProgress) => fn({ ...opts, onProgress })` 统一改成 `wrapOperation(channel, lockType, progressType, fn)`，由 `wrapOperation` 负责注入 `onProgress`。
+- **为什么改**：同一份 opts 形状在 `index.ts` / `preload/index.ts` / `preload/index.d.ts` **各写一遍共三份**，字段一改就要改三处（详见 R3-08）。`{ ...opts, onProgress }` 重复 10 次属于纯噪音。
+- **风险**：中。依赖 `wrapOperation` 的泛型能正确推导 executor 的入参；建议与 R3-01（main 纳入 typecheck）同批，否则错误只能靠运行时发现。
+- **验证**：每条操作链跑一次，确认 `onProgress` 仍能到达渲染端（进度条会动）。
+
+### R2-08 统一进度契约（`eta` 语义是全项目最脏的字段）
+- **位置**：`ffmpeg-shared.ts:200-202`、`download.ts:15-22`、`preload/index.ts:54`、`chromium-downloader.ts:31-36`
+- **改什么**：定义单一 `ProgressEvent { type, percent, currentFile, totalFiles, currentFileName?, speedBytesPerSec?, etaSeconds?: number, phase?: 'download'|'merge' }`，展示层负责格式化。**当前 `eta` 同时承载了 4 种语义**：
+  | 位置 | `eta` 实际内容 |
+  | --- | --- |
+  | `crypto.ts:139` | `"12s"`（剩余秒数，已格式化） |
+  | `ffmpeg.ts:117` | `parsed.time`（**当前处理到的时间码**，不是剩余时间） |
+  | `tts.ts:190` | `"42s"`（秒） |
+  | `chromium-downloader.ts:272` | `"1:23"`（`formatDuration` 后） |
+- **为什么改**：UI 上「剩余时间」列现在显示的是"已处理时长"（ffmpeg 系操作），这是**用户可见的错误信息**，而不是单纯风格问题。统一后所有操作的时间显示才有意义。
+- **风险**：中。渲染端有 ~8 处读取 `eta` 并直接渲染；改动要两端同批（先加 `etaSeconds` 字段并让新字段生效，观察一轮后再删 `eta`）。建议分两步走。
+- **验证**：分割 / 压缩 / 下载 / 加密四条链路的「剩余时间」显示为递减的剩余时间。
+
+### R2-09 统一批量返回结构
+- **位置**：`ffmpeg-compress.ts:370`（`{success, successFiles, failed:{input,error}[], fallbacks}`）、`ffmpeg-convert.ts:135`、`ffmpeg-gif.ts:195`、`ffmpeg-color.ts:167`、`tts.ts:171`（均 `{success, failed: string[]}`）、`crypto.ts:332`（`{success, failed:{input,error}[], cancelled}`）
+- **改什么**：统一为 `BatchResult { success: number; failed: { input: string; error: string }[]; cancelled?: boolean }`，`successFiles` / `fallbacks` 作为可选扩展字段。
+- **为什么改**：现在失败项有的给 `string[]`（丢错误原因，用户只能看到"失败"）、有的给对象数组。UI 无法统一展示失败原因，`batchCompress` 的 `successFiles` 是唯一一个"成功也返回明细"的异类。
+- **风险**：中。`preload/index.d.ts` 与渲染端 4 处调用点需要同步改（GIF / 色彩 / 转换 / TTS 页面的失败提示）。
+- **验证**：每种批量操作制造 1 个成功 + 1 个失败，UI 显示出失败原因。
+
+### R2-10 取消机制四套合一（与 R2-01 分两次做）
+- **位置**：`ffmpeg-shared.ts:150-192`（全局可变布尔 + `currentProc`）、`crypto.ts:53-82`（`activeController`）、`tts.ts:64`（模块级布尔）、`download-queue.ts:59`（逐项 `AbortController`）、`index.ts:672-687`（`if-else` 分发）
+- **改什么**：以 `AbortSignal` 为唯一取消通道，`wrapOperation` 为每次操作创建 controller 并登记「当前活动 controller」，`operation:cancel` 只做 `currentController?.abort()`，各模块自行在 `signal.aborted` 时收尾。
+- **为什么改**：四套机制意味着「取消」在不同操作里语义不同：ffmpeg 靠 `taskkill /f`、crypto 靠流 destroy + `.part` 清理、tts 靠循环内检查布尔。`operation:cancel` 的 `if-else` 链新增操作类型时必须记得加分支，漏了就"取消无效"。
+- **风险**：**高**（与 R2-01 同级，甚至更高）。取消路径涉及：子进程终止、`.part` 清理、锁释放、进度终态推送、队列状态落盘。建议**最后做**，且每次只迁一个操作类型。
+- **验证**：0.5 节 #1~#8 的每一项都在"运行到 30% 时点取消"的条件下跑一遍，检查：无残留临时文件、进度面板回到空闲、锁已释放（能立刻再点开始）。
+
+### R2-11 修正锁的语义与归属
+- **位置**：`src/main/modules/lock.ts:28-53`、`src/main/index.ts:125-142`
+- **改什么**：三件事：① 把 `timeoutMs` 改名 `leaseMs`（或拆成 `waitMs` 与 `leaseMs`），错误文案与真实行为对齐——现在抛的是「锁等待超时」，但**代码从不等待**，忙碌时立即抛出；② 引入 token 归属，`releaseLock(token)` 只能释放自己持有的锁；③ 明确「租期到期后自动释放」的语义（当前 `36-41` 的定时器会在操作仍在运行时强行放行第二个操作，见下）。
+- **为什么改**：这是本次审查发现的**最危险的一处逻辑**。`acquireLock` 的超时定时器到点后 `releaseLock()`，但**正在运行的操作不会停**——此时第二个操作可以拿到锁并发执行，两个 ffmpeg/加密任务同时写盘。虽然 `CRYPTO_OPERATION_TIMEOUT_MS` 给了 30 分钟、`batchSpeedMerge` 给了 10 分钟来"躲开"这个窗口，但这是靠调用方猜时长，不是机制保证。另外 `releaseLock()` 无归属校验：操作 A 的 `finally` 可以释放掉操作 B 刚拿到的锁（B 在 A 的租期到期后拿到锁的场景）。
+- **风险**：**高**，且是"两害相权"：去掉自动释放 → 某次操作永久挂起会**锁死全部功能**；保留 → 存在静默并发写。建议方案：自动释放时**同时中止该操作**（abort signal，依赖 R2-10），而不是只解锁。这需要 R2-10 先落地。
+- **验证**：把某个操作的 lease 临时调成 2 秒，跑一个长任务，观察是否会出现第二个任务并发（改动前会，改动后应被中止并给出明确提示）。
+
+### R2-12 `download-queue.ts` 内部三处重复
+- **位置**：`retryItem`(171-174) vs `retryAllFailed`(184-189)；`cacheDir` 清理 ×4（137、152、486、`clearTerminal`）；`activeIds/activeProcs/activeAbortControllers` 三连删 ×2（365-367、512-515）
+- **改什么**：`resetItemForRetry(item)`、`disposeItemCache(item)`、`releaseItemResources(id)` 三个私有方法。
+- **为什么改**：三处清理逻辑一旦有一处漏改，就会表现为「重试后进度不归零」或「取消后 cache 目录残留」——都是很难复现的现场问题。
+- **风险**：低。纯内部重构，IPC 面不变。
+- **验证**：失败 → 重试 → 成功；清空已完成项后 `cacheDir` 目录被删除。
+
+### R2-13 批量循环骨架六处合一
+- **位置**：`ffmpeg-compress.ts:378-406`、`ffmpeg-convert.ts:141-166`、`ffmpeg-gif.ts:201-222`、`ffmpeg-color.ts:173-198`、`tts.ts:179-222`、`crypto.ts:345-378`
+- **改什么**：`runBatch(files, handler, { onProgress, onItemError })`，统一处理「取消 break / 索引进度重映射 / 失败收集」。
+- **为什么改**：六份结构相同但细节漂移：`convert` / `gif` / `color` 用 `catch {}` 完全吞掉错误只 push input，`compress` / `crypto` 保留 message，`tts` 用 `catch (_e)`。这正是 R2-09 返回结构不统一的根因。
+- **风险**：中。`compress` 有 `onFallback` 钩子、`crypto` 实际共用同一个 `AbortSignal`，抽取时需保留这些差异点作为可选参数。建议在 R2-09 之后做。
+- **验证**：每种批量操作中途取消，`success + failed.length` 与已处理数一致。
+
+### R2-14 解除 `ffmpeg-speed.ts` ↔ `ffmpeg.ts` 循环依赖
+- **位置**：`ffmpeg-speed.ts:19`（`import { splitVideo, mergeVideos } from './ffmpeg'`）+ `ffmpeg.ts:40`（`export { changeSpeed, batchSpeedMerge } from './ffmpeg-speed'`）
+- **改什么**：把 `splitVideo` / `mergeVideos` 移到 `ffmpeg-split-merge.ts`（或 `ffmpeg-core.ts`），`ffmpeg.ts` 仅 re-export，`ffmpeg-speed.ts` 从新文件导入。
+- **为什么改**：这是**真实的循环依赖**，当前靠 ESM 函数提升侥幸工作；一旦有人把某个导出改成 `const f = () => {}`（非提升），启动即报 `splitVideo is not a function`。CJS 打包路径下更容易出问题。
+- **风险**：低（移动 + 改 import）。但要确认 `electron-vite` 的 chunk 切分没有依赖当前循环结构。
+- **验证**：变速合并整条链跑一次；`npm run dev` 启动无 `undefined is not a function`。
+
+### R2-15 拆解 `compressVideo` 的 async executor 与三级 fallback
+- **位置**：`src/main/modules/ffmpeg-compress.ts:236-365`
+- **改什么**：① `new Promise(async (resolve, reject) => {...})` 反模式改为 `async function` + 直接 return（原因见 R3-06）；② 三级回退（full-gpu → software → libx264）从嵌套 `try/catch` 提为数组驱动的 `const strategies = ['full-gpu','software','libx264']` 循环，匹配哪类错误就进下一级。
+- **为什么改**：单函数 130 行、嵌套 5 层、4 个 `resolve/reject` 出口 + 2 个内部 `return`；`fallbackToCpu` 里又嵌 `doSinglePass` 的 try/catch。这个函数是"改一行就不知道会走到哪"的典型。另外，把 GPU 相关字符串（`gpuPipelineErrorPattern` / `driverErrorPattern`）驱动策略表，将来加 AMF/VAAPI 只需加一行。
+- **风险**：中高。NVENC 回退是**设备相关**路径，CI 和无 GPU 机器能覆盖的只有"回退到 libx264"这一支；full-gpu 成功分支只能在有 NVIDIA 卡的机器上验证。建议改动前先录一份"有卡/无卡"两次的 stderr 样本，改完比对。
+- **验证**：有卡机器跑一次 4K 压缩（应走 full-gpu）；无卡机器跑一次同样的（应打印一次回退告警后成功）；制造一个 NVENC 驱动不兼容的输入（如非法分辨率）验证第三级。
+
+### R2-16 `fs` 原语收敛（ensureDir / disposePath）
+- **位置**：`mkdir if !exists` 五处：`index.ts:57`、`tts.ts:245`、`ffmpeg-thumbnails.ts:105`、`110`、`chromium-downloader.ts:136`、`ffmpeg-speed.ts:231`；清理六处：`ffmpeg-thumbnails.ts:281-297`、`ffmpeg-gif.ts:184-188`、`download-queue.ts:137`、`152`、`486`、`index.ts:630-639`
+- **改什么**：`ensureDir(dir)`（`mkdirSync recursive` 本身就是幂等的，`existsSync` 判断可全删）与 `disposePath(p)`（`rmSync recursive force` 包一层 catch）。
+- **为什么改**：`if (!existsSync) mkdir(recursive)` 是双系统调用且**有竞态**（判断与创建之间目录可能被创建/删除），而 `mkdir(recursive:true)` 本来就静默处理已存在。清理处则普遍是 `existsSync + unlink` 双调用。
+- **风险**：低。`rmSync({force:true, recursive:true})` 对不存在的路径不抛错，行为等价。
+- **验证**：0.5 节 #4/#5/#8 清理项。
+
+### R2-17 拆解 `downloadViaChromium`
+- **位置**：`src/main/modules/chromium-downloader.ts:127-325`（约 200 行单函数，`worker` 内部又 45 行）
+- **改什么**：拆为 `loadPlaylist()` / `downloadAllSegments()` / `writeLocalPlaylist()` / `transcodeLocal()` 四步，`worker` 里的进度计算抽 `reportSegmentProgress(state)`。
+- **为什么改**：单函数内混了「网络抓取 / 并发调度 / 断点续传扫描 / 进度与速率估算 / m3u8 生成 / 子进程转码 / 临时目录清理」七件事；`phase` 百分比魔法数（10/75/85/88/99）散落各处。
+- **风险**：中。并发 worker + 续传是"看起来对但偶发卡住"的高危区，拆分时保持 `queuePtr` 索引指针语义不变（注释特意提到避免 O(n²) shift）。建议只做**函数抽取、不改控制流**。
+- **验证**：0.5 节 #6/#7；另加「下载到一半 kill 进程 → 重启 → 继续下载」（续传）。
+
+### R2-18 `page-fetcher` 单出口 + 监听器清理
+- **位置**：`src/main/modules/page-fetcher.ts:70-83`（`doResolve`）、`90-107`（超时 reject）、`126-137`（加载失败 reject）、`152-161`（loadURL catch）
+- **改什么**：抽 `fail(msg)` / `succeed()` 两个单出口（现在 `resolved = true; clearTimeout(timer); cleanup(); reject(...)` 这套收尾复制了 3 次）；`cleanup()` 里补 `webContents.session.webRequest.onBeforeRequest(null)` 与 `clearTimeout`，并清理 `did-finish-load` 里嵌套的 `setTimeout`。
+- **为什么改**：`onBeforeRequest` 注册在 **session 级**且从不注销，闭包捕获了 `m3u8Urls`。每次打开网页解析都会在同一 session 上覆盖/累积监听器，导致：① 上一次的闭包数组永远不释放（内存泄漏）；② 连续两次解析时，上一次的 listener 可能仍在推 URL（串数据）。嵌套 `setTimeout`（`114-122`）在 cleanup 后仍会执行，虽然有 `resolved` 守卫，但会持有窗口引用。
+- **风险**：中。`webRequest.onBeforeRequest` 的注销方式是传 `null`，不同 Electron 版本行为需确认（31.x 支持）。若注销影响其他功能则改为给解析窗口单独的 `partition`。
+- **验证**：连续解析 3 个不同网页，每次结果只含该页的 m3u8；任务管理器观察内存不持续增长。
+
+---
+
+## 第三轮：规范对齐
+
+> 目标：按 `AGENTS.md` 检查格式、日志、异常处理、接口设计、文档。**原则：能自动化的交给工具，不做人肉争论**。
+
+### R3-01 补齐质量门禁（建议前置到 R1 之后）
+- **位置**：`package.json:11`（`typecheck` 只跑 `tsconfig.web.json`）、仓库根（无 eslint / prettier / `.editorconfig`）
+- **改什么**：① 新增 `"typecheck:node": "tsc --noEmit -p tsconfig.node.json"`，`typecheck` 改为两者都跑；② 接入 ESLint（`@typescript-eslint` + `eslint-plugin-vue`）+ Prettier，先只对 `src/main`、`src/preload`、`src/shared` 生效；③ 加 `.editorconfig`。
+- **为什么改**：`src/main` 5872 行**完全不在类型检查范围内**——`electron-vite` 用 esbuild 转译，不做类型校验。这意味着 R2 的所有签名调整（尤其 R2-07/R2-08）都没有编译期保护，只能靠手点。这是本次审查里**性价比最高的一条**。
+- **风险**：低（新增脚本，不改业务代码）。首次接入 lint 会暴露大量既有告警，建议第一版只开 `error` 级 + 关键规则（`no-floating-promises`、`no-unused-vars`、`no-explicit-any`），不要一次全开。
+- **验证**：故意改坏一个 main 里的类型引用，`npm run typecheck` 应报错。
+
+### R3-02 统一分号风格
+- **位置**：用分号：`src/main/index.ts`、`src/preload/index.ts`、`src/preload/index.d.ts`；不用分号：其余 20 个文件
+- **改什么**：交给 Prettier（建议 `semi: false`，跟随多数派），一次性格式化。
+- **为什么改**：同一个仓库两种风格，diff 里会出现"只是加了分号"的噪音，掩盖真实改动。
+- **风险**：低（纯格式）。**但**会产生一次覆盖 `git blame` 的全文件 diff，务必单独提交，并在 `.git-blame-ignore-revs` 登记（否则以后 `git blame` 全是"格式化机器人"）。
+- **验证**：格式化后 `npm run typecheck` 通过、dev 启动正常。
+
+### R3-03 注释语言统一为中文
+- **位置**（英文注释残留，按文件）：
+  - `src/main/modules/file.ts` 全文 JSDoc（`57-59`、`75-77`、`93-95` 等 12 处）
+  - `src/main/modules/lock.ts:1-6`、`21-27`
+  - `src/main/modules/ffmpeg.ts:1-12`
+  - `src/main/modules/ffmpeg-shared.ts:6-10`、`22-25`、`44-46`、`88-90`、`196`、`199`
+  - `src/main/modules/player.ts:7-16`
+  - `src/main/modules/download.ts:9-10`、`49-56`、`91-95`、`116-118`、`181-183`
+  - `src/main/modules/download-queue.ts`：`11`、`14`、`17`、`25`、`32`、`34`、`82`、`251-252`、`261-262`、`342-346`、`376`、`415-419`
+  - `src/main/modules/download-history.ts:35`、`40`、`51-54`、`60`、`65`
+  - `src/preload/index.d.ts:49-50`
+- **改什么**：逐条译为中文（保持技术术语原文：`NVENC`、`AbortSignal`、`concat` 等）。
+- **为什么改**：AGENTS「注释语言统一使用中文（包括文件头、行内注释、JSDoc 描述）」是**强制规则**，当前约 45 处违规，且集中在"读代码时最先看到的文件头"。
+- **风险**：零（仅注释）。但注意 `@param` / `@returns` 标签保留英文标签名，只译描述文字。
+- **验证**：全文搜索 `^\s*\*?\s*(Extract|Resolve|Check|Open|Get|Send|Build|Parse|Generate|Append|Return|Clear|Mark|Called|Supports|Default)` 应无命中。
+
+### R3-04 补齐文件头注释
+- **位置**（缺 `.ts` 文件头说明，AGENTS 强制）：`src/main/modules/file.ts`、`ffmpeg-shared.ts`、`ffmpeg-compress.ts`、`ffmpeg-gif.ts`、`ffmpeg-thumbnails.ts`、`download.ts`、`page-fetcher.ts`、`src/preload/index.ts`、`src/preload/index.d.ts`、`src/main/modules/lock.ts`
+- **改什么**：每个文件首行加一行中文职责说明（10~30 字）。已有但**格式不合规**的：`ffmpeg.ts:1-12`（英文块注释）、`lock.ts:1-6`（英文，且"Used by index.ts only"这类实现细节不属于文件职责）。
+- **为什么改**：AGENTS 明确「所有 `.ts`/`.vue` 文件顶部必须包含注释」；当前 `shared/` 5 个文件全部合规，`main/modules/` 只约一半合规，属于"规则刚落地、存量未跟进"。
+- **风险**：零。注意 AGENTS 同时规定「禁止专门发起批量补注释的变更」——所以这一项**应当拆散**，在因其他原因触碰某个文件时顺手补，而不是单独发一个 PR。若用户希望一次性补齐，需要明确豁免该条款。
+- **验证**：无运行时影响。
+
+### R3-05 日志规范
+- **位置**：全仓 19 处 `console.*`，主进程 11 处：`ffmpeg-compress.ts:311`、`340`；`download-queue.ts:307`、`315`；`download-history.ts:78`、`89`；`lock.ts:38`；`chromium-downloader.ts:405`；`preload/index.ts:459`
+- **改什么**：新建 `src/main/modules/logger.ts`（`createLogger(scope)` → `debug/info/warn/error`，统一 `[scope]` 前缀 + 可选写 `userData/logs/`）。把现有 4 种前缀风格（`[Compress]` / `[download-queue]` / `[lock]` / `[convertLocalM3u8]` / 无前缀）统一为按模块名。同时给**完全静默**的 catch 补至少 `debug` 级留痕：`json-persist.ts:54`、`index.ts:774`、`download-queue.ts:137/152/486/492/500`、`crypto.ts:155`、`player.ts:60`、`tts.ts:255`、`ffmpeg-thumbnails.ts:192/198/296`、`ffmpeg-speed.ts:299`、`ffmpeg-gif.ts:186`、`file.ts:212`
+- **为什么改**：现在出问题时用户机器上**没有任何可回收的日志**——所有 `catch {}` 都是黑洞。而 `console.warn` 在打包后的 Windows 应用里等于"丢失"（无终端）。这是"排查成本"的核心问题，比格式重要。
+- **风险**：低-中。注意**不要**把 `headers`（含 Cookie）、`password`、完整文件路径写进日志（用户隐私）；建议 logger 自带一层敏感字段脱敏。日志文件需有轮转上限（如 5MB × 3）。
+- **验证**：故意让队列文件损坏，确认日志文件里有可读的错误说明与备份路径。
+
+### R3-06 异常处理规范
+- **位置/问题**（五类）：
+  1. `new Promise(async (resolve, reject) => ...)`：`ffmpeg-compress.ts:237`——async executor 内抛出的异常不会进 reject，而是变成 unhandled rejection，Promise 永久 pending。
+  2. 用异常做控制流：`tts.ts:264` `throw new Error('empty')` 然后在 `269` 靠字符串匹配 `errMsg === 'empty'` 分支；`tts.ts:159` 靠 `includes('No audio was received')` 判断重试。
+  3. 错误信息丢栈：`ffmpeg.ts:324`、`391` `catch (e) { reject(new Error(\`解析...失败: ${e}\`)) }`——模板字符串把 `Error` 变成 `"Error: xxx"`，栈丢失。
+  4. 并发冲突静默返回失败：`crypto.ts:69-72` 在有活动 controller 时 `return false`（"看起来像被取消"），而 `lock.ts` 同类情况是**抛错**。同一个语义两种表现。
+  5. 主进程**无全局兜底**：没有 `process.on('uncaughtException')` / `unhandledRejection`，任一 handler 漏 catch 即静默。
+- **改什么**：定义 `AppError`（`code` + 用户可读 `message` + 可选 `cause`）与 `toMessage(e): string` 工具；消除 async executor；控制流改用返回 `{ ok, reason: 'empty' | 'no-audio' }`；`crypto` 的并发分支改为抛错（与 lock 一致）；`main/index.ts` 加全局兜底（记录 + `dialog.showErrorBox` 可选）。
+- **风险**：中。错误文案是**直接展示给用户的**（渲染端多数 `catch(e) { showToast(e.message) }`），改文案 = 改用户体验；建议保留中文文案原文，只在内部包装层加 `code`。控制流改造会影响 TTS 的"该语音不可用"提示，需逐条核对。
+- **验证**：错误密码、磁盘满（用只读目录模拟）、网络断开、NVENC 失败四种情况，用户看到的提示与改动前一致或更准确。
+
+### R3-07 IPC 接口设计
+- **位置**：`src/preload/index.ts`（90+ 方法扁平对象）、`src/main/index.ts`（注册归位见 R2-06）
+- **改什么**：① 短期只做**注册归位与命名注释**，不改通道名（通道名是跨进程契约，改名须两端同改且无兼容层，收益低风险高）；② preload 对象按域分组（`app` / `file` / `video` / `crypto` / `tts` / `download` / `window`），但**保留扁平别名**一个版本周期；③ 为每个通道补一行中文说明（现在只有少数有）。
+- **为什么改**：命名语义已经漂移：`video:*` 里混了截图、缩略图、`decryptForPlayback`；`file:*` 分散在 4 个 register 函数里。这不是"必须马上改"，但应在文档里明确"新通道放哪"，否则漂移会继续。
+- **风险**：中高（若改通道名）。建议本轮**只做分组注释与文档**，不做改名。
+- **验证**：不涉及运行时行为；`npm run dev` 后所有页面主要操作正常。
+
+### R3-08 类型契约单源化
+- **位置**：`VideoMeta` 三处（`ffmpeg-shared.ts:204-211`、`preload/index.ts:19-26`、`preload/index.d.ts:17-24`）；`QueueItem`(`download-queue.ts:20-36`) vs `QueueItemDTO`(`preload/index.ts:47-58`)；opts 三处（见 R2-07）
+- **改什么**：以主进程模块导出的类型为唯一源，`preload` 只做**显式 DTO 映射**（`pick` 需要的字段），不做手工重抄。
+- **为什么改**：已实际漂移——`QueueItemDTO` 缺 `pausedAtPercent` / `cachedDurationSec`（渲染端用不到，但 `QueueStatusDTO` 声明 `items: QueueItemDTO[]` 而主进程 `getStatus()` 返回的是**剔除 headers 的 QueueItem**，即返回值与声明的类型并不一致）；`HistoryEntry` 在 `index.d.ts` 存在、`index.ts` 不存在。
+- **风险**：中。`tsconfig.web.json` 会把 preload 纳入检查，所以补齐 DTO 后渲染端若有"依赖了不存在的字段"会立刻报错——这是好事，但会一次性暴露若干处。
+- **验证**：`npm run typecheck` 通过；队列面板所有状态字段显示正常。
+
+### R3-09 安全配置显式化
+- **位置**：`src/main/index.ts:78`（`webSecurity: false`）、`src/main/modules/page-fetcher.ts:55-67`（返回**整个 session** 的 cookies，含与目标站点无关的域）
+- **改什么**：① 给 `webSecurity: false` 补注释说明用途与影响范围（大概率是为了让 `file://` 的缩略图/本地视频在渲染端可加载），并评估能否用 `webSecurity: true` + 自定义协议替代；② `extractCookies` 按目标页面的 domain 过滤，只返回相关 cookie。
+- **为什么改**：`webSecurity: false` 会让渲染进程失去同源策略保护；结合 `webSecurity: false` + `contextIsolation: true` 尚可接受，但**没有注释说明为什么必须关**，后续没人敢动。cookie 全量返回则是把用户的其它站点凭据交给渲染层。
+- **风险**：中。改 `webSecurity` 可能让本地文件读取失效（播放器、缩略图），**必须实测后再改**，不要盲改；cookie 过滤相对安全（过滤后 m3u8 请求仍带 referer/cookie）。
+- **验证**：播放器加载本地视频、缩略图显示、网页解析后下载 m3u8 三条链路。
+
+### R3-10 文件规模与拆分合规
+- **位置**：`main/index.ts` 781、`download-queue.ts` 532 超 AGENTS 500 行硬阈值；`chromium-downloader.ts` 434、`ffmpeg.ts` 418、`ffmpeg-compress.ts` 409 进入"需要关注"区间
+- **改什么**：按 R2-06 / R2-12 / R2-17 的方案拆，**但**这些正是 AGENTS 里写明的规则：
+  > 存量超标文件为已知技术债，仅在因功能变更触碰该文件时渐进拆分，**禁止主动发起纯重构**。
+- **为什么改**：需要让用户明确知道：**本轮清单里的 R2 大项属于"主动纯重构"，与 AGENTS 条款冲突**。要落地必须先获得显式授权（或把改动挂到某个真实功能变更上）。
+- **风险**：合规风险 > 技术风险。若不授权，`main/index.ts` 只能继续增长。
+- **验证**：授权记录进提交说明（如 `refactor(main): 拆分 IPC 注册 (授权: 用户确认 2026-11-28)`）。
+
+### R3-11 文档补全
+- **位置**：`docs/` 仅有 `encrypted-file-format.md`（且属强制同步契约）
+- **改什么**：新增 `docs/main-process-contracts.md`，只记录**改动时必须看**的四件事：① 操作锁语义（租期/归属/自动释放）；② 取消模型（谁 abort、谁清理）；③ 进度事件 schema（R2-08 后的最终形状）；④ IPC 通道命名与归属规则。**不要**写架构综述（会立刻过期）。
+- **为什么改**：这三块是当前"只能靠读代码才能知道"的隐含约定，也是 R2 改动最容易踩的地方。
+- **风险**：低。文档过期风险需靠"改这块代码必须同步该文档"的约定控制。
+- **验证**：新同学（或 AI）仅读该文档即可判断"新增一个带进度的操作要改哪几处"。
+
+### R3-12 细节风格
+- **位置/问题**：
+  - `function` 声明与箭头函数混用：`index.ts:759`（`app.on('activate', function () {})`）、`page-fetcher.ts:55/70`（嵌套 function 声明）、`ffmpeg-gif.ts:184`（`function cleanup()` 在 Promise 内）
+  - 单行 `if (x) { return }` 大量存在（`download-queue.ts`、`download.ts:107/185`、`ffmpeg-compress.ts:379`、`ffmpeg-gif.ts:202/219`），与多数文件的多行风格不一致
+  - 空 catch 注释风格不统一：`// ignore`（多处）、`/* ignore */`（多数）、`// Silently ignore cleanup failures`（`index.ts:774`）、`catch (_e)`（`tts.ts:219/255`）
+  - 未使用参数命名混用：`_event`（多数）vs `_headers`（`download-queue.ts:280` 解构剔除）
+- **改什么**：交给 Prettier + 一两条 lint 规则（`catch` 必须带注释由 review 保证）；`_e` 统一改 `_error`（或按 lint 的 `argsIgnorePattern`）。
+- **为什么改**：这类细节单条无价值，但会持续制造 diff 噪音，且让"这个文件风格是怎样的"无法通过一个文件推断。
+- **风险**：零。
+- **验证**：`git diff` 中不再出现纯风格改动。
+
+### R3-13 `ElectronAPI` 缺编译期绑定
+- **位置**：`src/preload/index.ts:67`（`const electronAPI = { ... }`）、`src/preload/index.d.ts:80-362`（`interface ElectronAPI`）
+- **改什么**：`const electronAPI: ElectronAPI = { ... }`（或在末尾 `satisfies`），并把 `ElectronAPI` 移到可导入的 `types.ts`。
+- **为什么改**：现在 `electronAPI` 与 `ElectronAPI` 之间**没有任何类型关联**：接口里声明了 90 个方法，实现里少写一个、多写一个、签名不一致，TS 都不会报错；渲染端按接口调用则在运行时 `undefined`。加上类型标注后，这类漂移会在编译期暴露（也是 R1-01 删重复类型后的必要配套）。
+- **风险**：低，但大概率会**立刻暴露若干处签名不一致**（尤其是 R2-07/R2-09 涉及的批量返回类型）。这正是价值所在，但需预留修复时间。
+- **验证**：`npm run typecheck` 通过后，删掉实现里任意一个方法应报错。
+
+---
+
+## 附：不建议做的事
+
+1. **不要一次做完 R2-01 + R2-10 + R2-11**。这三项都动"取消/锁"的同一片区域，同时改会让回归问题无法定位是哪一个引起的。
+2. **不要为统一 `eta` 字段（R2-08）而先改渲染端**。先加新字段、双写一轮，再切读、再删旧字段，否则失败时无法回滚到单点。
+3. **不要在没有 NVIDIA GPU 的机器上"验证通过"NVENC 相关改动**（R2-15）。无卡机器只能验证回退分支。
+4. **不要为压缩 `preload` 的 90 个方法而做通道改名**（R3-07）。收益低、契约成本高，且没有任何兼容层。
+5. **不要在未授权情况下拆 `main/index.ts`**（R3-10），这是 AGENTS 明文禁止的主动纯重构。
+
+## 附：与本清单冲突的 AGENTS 条款汇总
+
+| 条款 | 冲突项 | 处理建议 |
+| --- | --- | --- |
+| 禁止主动发起纯重构（存量超标文件） | R2 全部、R3-10 | 需用户显式授权，或在真实功能变更中顺带完成 |
+| 禁止专门发起批量补注释的变更 | R3-04 | 拆散到各文件的其它改动中；或明确豁免 |
+| `if` 必须带花括号 | R3-12 单行风格 | 现状**已合规**（都有花括号），只是换行风格不一，属于风格而非规则问题 |

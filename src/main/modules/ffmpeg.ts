@@ -1,15 +1,15 @@
-/**
- * ffmpeg.ts — barrel re-export for backward compatibility.
- *
- * Module split (2026-06-30):
- *   ffmpeg-shared.ts    — binary resolution, cancellation, progress parsing, shared interfaces
- *   ffmpeg-compress.ts  — compressVideo, batchCompress, runCompressPass
- *   ffmpeg-gif.ts       — convertToGif, batchConvertToGif
- *   ffmpeg-thumbnails.ts — captureScreenshot, generateThumbnailSprite
- *
- * Core functions (splitVideo, mergeVideos, getVideoMeta, getAvailableEncoders)
- * remain in this file.
- */
+// ffmpeg 能力统一出口：本文件的 split/merge/元数据/编码器探测 + 各子模块 re-export
+//
+// 子模块分工：
+//   ffmpeg-shared.ts     — 二进制解析、取消控制、进度解析、共享接口
+//   ffmpeg-compress.ts   — 压缩（单/批量、2-pass、NVENC 回退）
+//   ffmpeg-gif.ts        — GIF 转换（调色板两遍）
+//   ffmpeg-thumbnails.ts — 截图与缩略图雪碧图
+//   ffmpeg-speed.ts      — 变速与批量变速合并
+//   ffmpeg-color.ts      — 色彩调整
+//   ffmpeg-convert.ts    — 格式转换
+//
+// 注意：本文件仍有实体实现（418 行），不是纯 barrel，改导出前先确认下方 core 函数。
 
 import { spawn } from 'child_process'
 import * as path from 'path'

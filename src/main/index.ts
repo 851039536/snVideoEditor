@@ -49,16 +49,8 @@ import {
   selectAudioFiles
 } from './modules/file';
 import { getTtsVoices, previewVoice, batchSynthesize, cancelTts } from './modules/tts';
+import { getTempClipsDir, clearTempClipsDir } from './modules/temp-paths';
 import type { ProgressInfo } from '../preload/index';
-
-// Temp directory for clip segments
-function getTempClipsDir(): string {
-  const dir = join(app.getPath('temp'), 'sn-video-clips');
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
-  return dir;
-}
 
 function createWindow(): void {
   const mainWindow = new BrowserWindow({
@@ -593,19 +585,16 @@ function registerAppHandlers(): void {
   });
 
   ipcMain.handle('app:openFolder', async (_event, folderPath: string) => {
-    const { shell } = await import('electron');
     return shell.openPath(folderPath);
   });
 
   // 用系统默认程序打开文件（如视频播放器）
   ipcMain.handle('app:openFile', async (_event, filePath: string) => {
-    const { shell } = await import('electron');
     return shell.openPath(filePath);
   });
 
   // 在资源管理器中显示并选中文件
   ipcMain.handle('app:revealItem', async (_event, filePath: string) => {
-    const { shell } = await import('electron');
     shell.showItemInFolder(filePath);
   });
 
@@ -764,15 +753,8 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => {
-  // Clean up temporary clip files
-  const tempClipsDir = join(app.getPath('temp'), 'sn-video-clips');
-  try {
-    if (fs.existsSync(tempClipsDir)) {
-      fs.rmSync(tempClipsDir, { recursive: true, force: true });
-    }
-  } catch {
-    // Silently ignore cleanup failures
-  }
+  // 清理分割/变速产生的临时片段
+  clearTempClipsDir();
   // Save download queue state before quitting
   DownloadQueueManager.getInstance().doSaveToDisk();
   if (process.platform !== 'darwin') {

@@ -1,6 +1,5 @@
 // 视频变速 ffmpeg 滤镜处理（setpts + atempo 链）与批量变速合并编排
 
-import { app } from 'electron'
 import { spawn } from 'child_process'
 import * as path from 'path'
 import * as fs from 'fs'
@@ -16,6 +15,7 @@ import {
   resetCancelled,
   type ProgressCallback
 } from './ffmpeg-shared'
+import { getTempClipsDir } from './temp-paths'
 import { splitVideo, mergeVideos } from './ffmpeg'
 
 // ─── 接口定义 ─────────────────────────────────────────────────────────────────
@@ -227,10 +227,7 @@ export async function batchSpeedMerge(opts: BatchSpeedOptions): Promise<boolean>
   const totalSteps = tasks.length + 1 // +1 为合并阶段
   const tempFiles: string[] = []
   let step = 0
-  const tempDir = path.join(app.getPath('temp'), 'sn-video-clips')
-  if (!fs.existsSync(tempDir)) {
-    fs.mkdirSync(tempDir, { recursive: true })
-  }
+  const tempDir = getTempClipsDir()
 
   try {
     // 顺序处理每段：先变速段/未变速段，最后合并
@@ -289,15 +286,12 @@ export async function batchSpeedMerge(opts: BatchSpeedOptions): Promise<boolean>
     })
   } finally {
     // 清理所有临时片段：成功合并后清理、失败/取消也清理
-    await Promise.allSettled(tempFiles.map((f) => {
+    for (const file of tempFiles) {
       try {
-        if (fs.existsSync(f)) {
-          fs.unlinkSync(f)
-        }
-        return true
+        fs.rmSync(file, { force: true })
       } catch {
-        return false
+        // 单个片段清理失败不影响最终结果
       }
-    }))
+    }
   }
 }

@@ -221,7 +221,7 @@ export function generateThumbnailSprite(opts: ThumbnailSpriteOptions): Promise<T
 
         const toFileUrl = (p: string): string => {
           const abs = path.resolve(p)
-          return 'file:///' + abs.replace(/\\/g, '/').replace(/^([A-Za-z]):/, '$1:')
+          return 'file:///' + abs.replace(/\\/g, '/')
         }
 
         resolve({

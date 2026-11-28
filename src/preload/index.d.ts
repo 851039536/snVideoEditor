@@ -1,81 +1,28 @@
-export interface ProgressInfo {
-  type: 'split' | 'merge' | 'compress' | 'encrypt' | 'decrypt' | 'gif' | 'download' | 'screenshot' | 'thumbnail' | 'tts' | 'color' | 'speed' | 'convert';
-  percent: number;
-  currentFile: number;
-  totalFiles: number;
-  speed: string;
-  eta: string;
-  currentFileName?: string;
-}
+// preload 暴露给渲染端的 API 类型声明（DTO 定义统一在 ./types，避免与 index.ts 重复维护）
 
-export interface BatchCryptoResult {
-  success: number;
-  failed: { input: string; error: string }[];
-  cancelled: boolean;
-}
+import type {
+  AudioMeta,
+  BatchCryptoResult,
+  FileInfo,
+  HistoryEntry,
+  ProgressInfo,
+  QueueStatusDTO,
+  TtsVoicePreset,
+  VideoMeta
+} from './types';
 
-export interface VideoMeta {
-  duration: number;
-  width: number;
-  height: number;
-  bitrate: number;
-  codec: string;
-  size: number;
-}
-
-export interface AudioMeta {
-  duration: number;
-  sampleRate: number;
-  channels: number;
-  codec: string;
-  bitrate: number;
-  size: number;
-}
-
-export interface FileInfo {
-  size: number;
-  ext: string;
-  name: string;
-}
-
-export interface HistoryEntry {
-  fileName: string;
-  url: string;
-  output: string;
-  completedAt: number;
-  fileSize?: number;
-}
-
-// Download queue DTOs. Field shape MUST stay aligned with
-// src/renderer/src/types/file.ts and src/main/modules/download-queue.ts.
-export type QueueStatusType = 'pending' | 'downloading' | 'merging' | 'completed' | 'failed' | 'cancelled' | 'paused';
-
-export interface QueueItemDTO {
-  id: string;
-  url: string;
-  output: string;
-  headers?: Record<string, string>;
-  cacheDir?: string;
-  status: QueueStatusType;
-  progress: { percent: number; speed: string; eta: string };
-  error?: string;
-  addedAt: number;
-  fileName: string;
-}
-
-export interface QueueStatusDTO {
-  items: QueueItemDTO[];
-  isProcessing: boolean;
-  activeIds: string[];
-  concurrency: number;
-}
-
-export interface TtsVoicePreset {
-  id: string;
-  label: string;
-  gender: string;
-  style: string;
-}
+export type {
+  AudioMeta,
+  BatchCryptoResult,
+  FileInfo,
+  HistoryEntry,
+  ProgressInfo,
+  QueueItemDTO,
+  QueueStatusDTO,
+  QueueStatusType,
+  TtsVoicePreset,
+  VideoMeta
+} from './types';
 
 export interface ElectronAPI {
   // App info

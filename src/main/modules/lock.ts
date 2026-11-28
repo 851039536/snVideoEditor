@@ -1,9 +1,6 @@
-/**
- * Shared operation lock to prevent concurrent ffmpeg/crypto operations.
- * Supports optional timeout to prevent permanent lock stalls.
- *
- * Used by index.ts (wrapOperation) only.
- */
+// 全局操作锁：同一时刻只允许一个 ffmpeg/加解密操作，避免并发写盘互相干扰
+//
+// 仅由 main/index.ts 的 wrapOperation 使用；租期到期自动释放用于兜底防死锁。
 let isProcessing = false
 let activeOperationType = ''
 let lockTimeoutId: ReturnType<typeof setTimeout> | null = null
@@ -19,28 +16,25 @@ export class LockTimeoutError extends Error {
 }
 
 /**
- * Acquire the global operation lock.
- * @param type - Human-readable operation type for error messages
- * @param timeoutMs - Max wait time in ms before throwing LockTimeoutError. Default 30s.
- * @returns true if lock was acquired immediately
- * @throws LockTimeoutError if lock couldn't be acquired before timeout
+ * 获取全局操作锁。
+ * @param type - 操作类型（用于错误提示与日志）
+ * @param timeoutMs - 租期上限（毫秒），到期仍未释放则自动解锁并告警。默认 30s。
+ * @throws LockTimeoutError 已有操作持有锁时立即抛出（本函数不排队等待）
  */
-export function acquireLock(type: string, timeoutMs: number = DEFAULT_LOCK_TIMEOUT): boolean {
+export function acquireLock(type: string, timeoutMs: number = DEFAULT_LOCK_TIMEOUT): void {
   if (isProcessing) {
     throw new LockTimeoutError(activeOperationType || type, timeoutMs)
   }
   isProcessing = true
   activeOperationType = type
 
-  // Auto-release after timeout to prevent permanent deadlock
+  // 兜底防死锁：租期到期自动释放，避免一次异常退出导致全部操作永久不可用
   lockTimeoutId = setTimeout(() => {
     if (isProcessing) {
-      console.warn(`[lock] 操作 "${activeOperationType}" 超时 (${timeoutMs / 1000}s)，自动释放锁`)
+      console.warn(`[lock] 操作 "${activeOperationType}" 超过租期 (${timeoutMs / 1000}s)，自动释放锁`)
       releaseLock()
     }
   }, timeoutMs)
-
-  return true
 }
 
 export function releaseLock(): void {
