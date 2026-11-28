@@ -1,0 +1,37 @@
+{
+  "_note": "已确认同步的对端（APP SnPlayer）加密契约提交基线；确认双向同步后运行 --update 更新",
+  "peer": "851039536/SnPlayer",
+  "updatedAt": "2026-11-28",
+  "commits": {
+    "lib/config/crypto.dart": {
+      "sha": "d503c6a",
+      "date": "2026-07-28",
+      "message": "fix(crypto): 优化解密缓存文件命名及播放缓存管理"
+    },
+    "lib/utils/crypto_utils.dart": {
+      "sha": "1fb9421",
+      "date": "2026-07-28",
+      "message": "refactor(crypto): 优化并行加解密和缓存播放逻辑"
+    },
+    "lib/services/crypto_service.dart": {
+      "sha": "d503c6a",
+      "date": "2026-07-28",
+      "message": "fix(crypto): 优化解密缓存文件命名及播放缓存管理"
+    },
+    "lib/services/crypto_isolate.dart": {
+      "sha": "1fb9421",
+      "date": "2026-07-28",
+      "message": "refactor(crypto): 优化并行加解密和缓存播放逻辑"
+    },
+    "lib/services/parallel_crypto_scheduler.dart": {
+      "sha": "1fb9421",
+      "date": "2026-07-28",
+      "message": "refactor(crypto): 优化并行加解密和缓存播放逻辑"
+    },
+    "docs/encrypted-file-format.md": {
+      "sha": "7dd8b1a",
+      "date": "2026-11-07",
+      "message": "fix(crypto): 修正加密文档迭代次数并补充跨项目联动说明"
+    }
+  }
+}
