@@ -1,5 +1,5 @@
 import { BrowserWindow } from 'electron'
-import { PageFetchResult, DEFAULT_UA } from './download'
+import { DEFAULT_UA, type PageFetchResult } from './download-shared'
 
 /**
  * Use a hidden Electron BrowserWindow to load a webpage and intercept

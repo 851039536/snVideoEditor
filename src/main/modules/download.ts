@@ -1,16 +1,18 @@
+// 下载入口与 m3u8 清晰度解析（分片下载与转码见 chromium-downloader.ts）
 import { net } from 'electron'
 import { URL } from 'url'
 import { downloadViaChromium } from './chromium-downloader'
+import { DEFAULT_UA } from './download-shared'
 
 export interface DownloadOptions {
   url: string
   output: string
   headers?: Record<string, string>
-  /** Resume offset in seconds. When set, ffmpeg will use -ss to skip already-downloaded content. */
+  /** 断点续传起点（秒）：设置后由 ffmpeg 用 -ss 跳过已下载内容 */
   startTime?: number
-  /** Per-item abort signal, forwarded to downloadViaChromium. */
+  /** 逐项取消信号，转发给 downloadViaChromium */
   abortSignal?: AbortSignal
-  /** Persistent cache dir for resume support. */
+  /** TS 分片持久缓存目录（支持重启后续传） */
   cacheDir?: string
   onProgress?: (data: {
     percent: number
@@ -20,30 +22,11 @@ export interface DownloadOptions {
     eta: string
     phase?: string
   }) => void
-  /** Callback with the spawned ffmpeg process, so the caller can cancel it. */
+  /** 回调 ffmpeg 子进程，供调用方取消 */
   onProcCreated?: (proc: import('child_process').ChildProcess) => void
-  /** Callback when total video duration is first detected from ffmpeg stderr. */
+  /** 首次从 ffmpeg stderr 解析出总时长时回调 */
   onDurationDetected?: (durationSec: number) => void
 }
-
-/** A single cookie entry extracted from the browser session. */
-export interface SessionCookie {
-  domain: string
-  name: string
-  value: string
-}
-
-export interface PageFetchResult {
-  m3u8Urls: string[]
-  pageTitle: string
-  pageUrl: string
-  /** All cookies from the browser session, including their domain for filtering. */
-  cookies: SessionCookie[]
-}
-
-/** Default User-Agent string used across all HTTP requests. */
-export const DEFAULT_UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36'
 
 /**
  * Download a m3u8 stream and save as MP4.

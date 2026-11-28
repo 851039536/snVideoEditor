@@ -10,7 +10,7 @@ import {
   parseProgressLine,
   timeToSeconds
 } from './ffmpeg-shared'
-import { DEFAULT_UA } from './download'
+import { DEFAULT_UA } from './download-shared'
 import { formatSpeed } from '@shared/format'
 import { formatDuration } from '@shared/time'
 

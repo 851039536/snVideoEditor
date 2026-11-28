@@ -259,3 +259,23 @@ export function timeToSeconds(timeStr: string): number {
   const seconds = parseFloat(parts[2])
   return hours * 3600 + minutes * 60 + seconds
 }
+
+// ---- 编码器能力探测 ----
+
+/** 列出当前 ffmpeg 支持的编码器名（如 'libx264'、'h264_nvenc'）；探测失败返回空数组 */
+export function getAvailableEncoders(): Promise<string[]> {
+  return new Promise((resolve) => {
+    // 只读探测不注册取消句柄，避免覆盖运行中操作的进程引用
+    const proc = spawn(getFfmpegPath(), ['-encoders'])
+    let stdout = ''
+    proc.stdout.on('data', (d: Buffer) => { stdout += d.toString() })
+    proc.on('close', () => {
+      const encoders = stdout
+        .split('\n')
+        .filter((l) => /^\s+V.....\s+\S/.test(l))
+        .map((l) => l.trim().split(/\s+/)[1])
+      resolve(encoders)
+    })
+    proc.on('error', () => { resolve([]) })
+  })
+}

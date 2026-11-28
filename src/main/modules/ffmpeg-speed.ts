@@ -17,7 +17,7 @@ import {
   type ProgressCallback
 } from './ffmpeg-shared'
 import { getTempClipsDir } from './temp-paths'
-import { splitVideo, mergeVideos } from './ffmpeg'
+import { splitVideo, mergeVideos } from './ffmpeg-split-merge'
 
 // ─── 接口定义 ─────────────────────────────────────────────────────────────────
 

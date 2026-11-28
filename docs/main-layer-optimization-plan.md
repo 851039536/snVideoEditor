@@ -207,6 +207,7 @@ R3 其余规范项（注释 / 日志 / 异常 / 接口 / 文档）
 - **为什么改**：`getVideoMeta` 与 `getAudioMeta` 除「找 video/audio stream」和「字段名」外逐行相同（约 50 行 × 2）；`probeDuration` 是同一调用的极简版。三份都在处理 `-print_format json`、code 非 0、`JSON.parse` 失败、`spawn error` 四类异常。
 - **风险**：中。`getVideoMeta` 被渲染端多处依赖（播放器、压缩、分割），字段缺失会直接让 UI 显示 `NaN`/`0`。改动后必须肉眼比对同一文件的元数据（时长/宽高/码率/codec/size 六项）。
 - **验证**：对 mp4 / mkv / 纯音频 / 损坏文件四种输入各调一次，返回值与改动前一致。
+  > 执行结论：已按此落地（`ffmpeg-probe.ts`），详见第二批执行记录。风险点在于 `getVideoMeta` 被渲染端多处依赖，必须逐字段比对。
 
 ### R2-03 `splitVideo` / `mergeVideos` 共用模板
 - **位置**：`ffmpeg.ts:81-149`、`176-273`
@@ -301,6 +302,7 @@ R3 其余规范项（注释 / 日志 / 异常 / 接口 / 文档）
 - **为什么改**：这是**真实的循环依赖**，当前靠 ESM 函数提升侥幸工作；一旦有人把某个导出改成 `const f = () => {}`（非提升），启动即报 `splitVideo is not a function`。CJS 打包路径下更容易出问题。
 - **风险**：低（移动 + 改 import）。但要确认 `electron-vite` 的 chunk 切分没有依赖当前循环结构。
 - **验证**：变速合并整条链跑一次；`npm run dev` 启动无 `undefined is not a function`。
+  > 执行结论：已落地，`ffmpeg.ts` 由 419 行降为 48 行纯 barrel；环检测脚本额外发现并修复了 `chromium-downloader ↔ download` 的第二处同类型循环（详见第二批执行记录）。
 
 ### R2-15 拆解 `compressVideo` 的 async executor 与三级 fallback
 - **位置**：`src/main/modules/ffmpeg-compress.ts:236-365`
@@ -541,3 +543,57 @@ npm i -D eslint @typescript-eslint/parser @typescript-eslint/eslint-plugin eslin
 ### 7. 下一批建议
 
 先做 **R2-02（probe 三合一）+ R2-14（解除循环依赖）** 作为 R2-01 的热身：两者改动局部、验证路径短（元数据比对 / 变速合并跑一次），且 R2-14 消除的循环依赖会让 R2-01 的模块搬移更安全。R2-01 本身建议按 `convert → color → gif → compress → speed → split/merge` 的顺序逐模块迁移，每迁一个单独提交。
+
+---
+
+## 第二批（2026-11-28）：R2-02 + R2-14（含新发现的第二处循环）
+
+**范围**：ffprobe 探测三合一、解除 `ffmpeg-speed ↔ ffmpeg` 循环，并把 `ffmpeg.ts` 变成真正的 barrel；执行中环检测脚本发现下载侧还有一处同类循环，一并修掉。
+
+### 1. 改了什么
+
+| 清单 ID | 文件 | 变更摘要 | 行数变化 |
+| --- | --- | --- | :--: |
+| R2-02 | **新增** `ffmpeg-probe.ts` | `probeMedia` + `getVideoMeta` + `getAudioMeta` + `AudioMeta`；两份 ~55 行的探测流程合并为字段映射 | 新增 98 |
+| R2-02 | `ffmpeg-split-merge.ts` | `probeDuration` 改为复用 `probeMedia`（失败退化为 0，不再单独 spawn 轻量 ffprobe） | — |
+| R2-14 | **新增** `ffmpeg-split-merge.ts` | `splitVideo` / `mergeVideos` 从 `ffmpeg.ts` 迁出，`setFfmpegProc(null)` 换成 `clearFfmpegProc(proc)` | 新增 213 |
+| R2-14 | `ffmpeg.ts` | **419 → 48 行**，只保留 re-export，文件头可如实声明「纯 barrel」 | −371 |
+| R2-14 | `ffmpeg-shared.ts` | 收编 `getAvailableEncoders`（ffmpeg 能力探测与二进制解析同源，避免再建小模块） | +20 |
+| R2-14 | `ffmpeg-speed.ts` | 改从 `./ffmpeg-split-merge` 导入，`speed → ffmpeg → speed` 环消失 | ±0 |
+| 追加 | **新增** `download-shared.ts` | `DEFAULT_UA` / `SessionCookie` / `PageFetchResult` 下沉，打断 `chromium-downloader ↔ download` 环 | 新增 21 |
+| 追加 | `download.ts`、`chromium-downloader.ts`、`page-fetcher.ts` | 改引用；`download.ts` 顺带补文件头、把英文 JSDoc 转中文 | −17 |
+| 追加 | `download-queue.ts` | `killFfmpegProc` 改从 `./ffmpeg-shared` 导入，不再为 1 个符号依赖整个 barrel | ±0 |
+
+### 2. 为什么
+
+1. **探测合并的价值在异常路径**：原 `getVideoMeta` / `getAudioMeta` 各自处理「ffprobe 非 0 退出 / JSON 解析失败 / spawn 失败 / 无对应流」四类情况，逐行相同；合并后这四类只有一处实现，字段映射各自 6 行。
+2. **循环依赖不是洁癖问题**：`ffmpeg-speed` 从 `./ffmpeg` 取 `splitVideo`，而 `./ffmpeg` 又 re-export `ffmpeg-speed`。当前靠 ESM 函数提升侥幸成立——一旦有人把 `splitVideo` 改成 `const splitVideo = () => ...`（非提升），启动即 `undefined is not a function`，且报错位置离改动点很远。
+3. **下载侧是同一类隐患**：`chromium-downloader` 反向从 `download.ts` 取 `DEFAULT_UA`，而 `download.ts` 又 import 它。同一个修复模式（把共享常量下沉到中立文件）成本只有 21 行。
+
+### 3. 验证结果
+
+| 检查项 | 命令 | 结果 |
+| --- | --- | --- |
+| 全量类型检查 | `npm run typecheck`（web + node） | ✅ 0 error |
+| 未使用局部/参数 | `tsc -p tsconfig.node.json --noUnusedLocals --noUnusedParameters` | ✅ 0 error |
+| **模块图与命名导出解析** | `esbuild --bundle src/main/index.ts`（`--alias:@shared=./src/shared`） | ✅ 打包成功 139KB（等价于 `electron-vite build` 的解析阶段，可捕获漏加的 re-export） |
+| 导入环检测 | 临时脚本遍历 `src/{main,preload,shared}` 的 `from './x'` | ✅ 无运行时环；仅剩 `download-queue-persist → download-queue` 的 `import type`（编译期擦除） |
+
+### 4. 与计划的偏差（3 处）
+
+1. **新增 `download-shared.ts` 不在本批清单内**：计划只处理 ffmpeg 侧，环检测脚本发现下载侧同类型环后顺手修复（改动同模式、同批次风险最低）。
+2. **`getAvailableEncoders` 落到 `ffmpeg-shared.ts`**：清单没规定位置，为一个 20 行函数新建模块不划算，且它与「ffmpeg 二进制解析」同属能力探测层。
+3. **合并的时长预估改用全量 `probeMedia`**：原实现用 `-show_entries format=duration` 的轻量探测。现在 N 段合并会多 N 次 JSON 解析（每次几 KB），相对 ffprobe 进程启动开销可忽略；换来的是只保留一条探测路径。
+
+### 5. 风险与回归点
+
+| 等级 | 项 | 最小验证 |
+| :--: | --- | --- |
+| 中 | `getVideoMeta` / `getAudioMeta` 全量改写 | 同一个 mp4 / mkv / 纯音频 / 损坏文件，与改动前逐项比对时长/宽高/码率/codec/size |
+| 中 | 错误文案变化：`解析视频元数据失败: e` → `解析媒体元数据失败 (路径): message` | 目前渲染端只透传 `e.message`，确认提示仍可读 |
+| 低 | 合并进度预估 | 3 段合并，进度应仍从 0 走到 100（不是长时间停在 0） |
+| 低 | 下载/网页解析改引用 | 「解析网页 → 选清晰度 → 入队下载」跑通一条 |
+
+### 6. 下一批
+
+R2-01（统一 ffmpeg 执行器）现在只剩 **7 处**手写骨架（`split`、`merge`、`compress`、`convert`、`color`、`gif`、`thumbnails`×2）。建议顺序：`convert → color → gif → speed → compress → split/merge`，每迁一个模块单独提交并跑一次对应功能。顺带可把环检测脚本正式化为 `npm run check:cycles`。

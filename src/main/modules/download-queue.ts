@@ -5,7 +5,7 @@ import * as fs from 'fs'
 import { downloadM3u8, type DownloadOptions } from './download'
 import { DownloadHistoryManager } from './download-history'
 import { loadQueueFile, saveQueueFile, DEFAULT_DOWNLOAD_FILE_NAME } from './download-queue-persist'
-import { killFfmpegProc } from './ffmpeg'
+import { killFfmpegProc } from './ffmpeg-shared'
 import type { ChildProcess } from 'child_process'
 
 /** Maximum number of items allowed in the download queue. */
