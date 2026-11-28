@@ -55,6 +55,7 @@ import {
   setFfmpegProc as _setFfmpegProc,
   isCancelled,
   resetCancelled,
+  StderrTail,
   type VideoMeta
 } from './ffmpeg-shared'
 
@@ -99,11 +100,11 @@ export function splitVideo(opts: SplitOptions): Promise<boolean> {
 
     const proc = spawn(getFfmpegPath(), args)
     _setFfmpegProc(proc)
-    const stderrLines: string[] = []
+    const stderrTail = new StderrTail()
 
     proc.stderr.on('data', (data: Buffer) => {
       const chunk = data.toString()
-      stderrLines.push(chunk)
+      stderrTail.push(chunk)
       const parsed = parseProgressLine(chunk)
       if (parsed && opts.onProgress) {
         const current = timeToSeconds(parsed.time)
@@ -137,7 +138,7 @@ export function splitVideo(opts: SplitOptions): Promise<boolean> {
         }
         resolve(true)
       } else {
-        reject(new Error(`FFmpeg 分割失败 (code: ${code}): ${stderrLines.join('').slice(-500)}`))
+        reject(new Error(`FFmpeg 分割失败 (code: ${code}): ${stderrTail.tail()}`))
       }
     })
 
@@ -215,11 +216,11 @@ export async function mergeVideos(opts: MergeOptions): Promise<boolean> {
 
     const proc = spawn(getFfmpegPath(), args)
     _setFfmpegProc(proc)
-    const stderrLines: string[] = []
+    const stderrTail = new StderrTail()
 
     proc.stderr.on('data', (data: Buffer) => {
       const chunk = data.toString()
-      stderrLines.push(chunk)
+      stderrTail.push(chunk)
       const parsed = parseProgressLine(chunk)
       if (parsed && opts.onProgress) {
         const currentSec = timeToSeconds(parsed.time)
@@ -258,7 +259,7 @@ export async function mergeVideos(opts: MergeOptions): Promise<boolean> {
         }
         resolve(true)
       } else {
-        reject(new Error(`FFmpeg 合并失败 (code: ${code}): ${stderrLines.join('').slice(-500)}`))
+        reject(new Error(`FFmpeg 合并失败 (code: ${code}): ${stderrTail.tail()}`))
       }
     })
 

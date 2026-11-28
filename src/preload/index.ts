@@ -415,7 +415,8 @@ if (process.contextIsolated) {
   try {
     contextBridge.exposeInMainWorld('electronAPI', electronAPI);
   } catch (error) {
-    console.error(error);
+    // 暴露失败会让渲染端 window.electronAPI 变成 undefined，必须留下可诊断信息
+    console.error('[preload] contextBridge 暴露 electronAPI 失败：', error);
   }
 } else {
   // @ts-ignore

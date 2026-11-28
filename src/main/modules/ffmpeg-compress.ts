@@ -12,16 +12,15 @@ import {
   timeToSeconds,
   isGpuCodec,
   isVp9Codec,
+  StderrTail,
   type VideoMeta
 } from './ffmpeg-shared'
 
 /**
- * Extract actionable error lines from ffmpeg stderr.
- * Prioritizes encoder/driver errors; falls back to last non-progress lines.
+ * 从 ffmpeg stderr 中提取可行动的错误行（优先编码器/驱动错误，退化时取尾部非进度行）。
  */
-function extractErrorSummary(stderrLines: string[]): string {
-  const all = stderrLines.join('')
-  const lines = all.split('\n')
+function extractErrorSummary(stderrText: string): string {
+  const lines = stderrText.split('\n')
   const errorPattern = /(?:nvenc|qsv|amf|vaapi)\s*@|Error while opening|Error initializing|Driver does not|not support|incorrect parameters|Conversion failed|Invalid|Unknown encoder|No such file|hwaccel|cuda|cuInit|No capable devices|Unknown hwaccel/i
 
   // Find lines matching known error patterns
@@ -162,27 +161,26 @@ function buildCompressArgs(opts: CompressOptions, gpuMode: GpuPipelineMode = 'so
 }
 
 /**
- * Spawn a single ffmpeg pass and return a Promise that resolves to
- * { success: boolean; stderrLines: string[] }
+ * 执行单遍压缩，返回是否成功与 stderr 尾部文本（用于失败时提取错误摘要）。
  */
 function runCompressPass(
   args: string[],
   opts: CompressOptions,
   passLabel?: string
-): Promise<{ success: boolean; stderrLines: string[] }> {
+): Promise<{ success: boolean; stderrText: string }> {
   return new Promise((resolve, reject) => {
     const proc = spawn(getFfmpegPath(), args)
     setFfmpegProc(proc)
-    // Lower process priority so ffmpeg doesn't hog CPU/IO and freeze the system
+    // 降低进程优先级，避免重编码占满 CPU/IO 导致系统卡顿
     if (process.platform === 'win32' && proc.pid) {
       try { os.setPriority(proc.pid, os.constants.priority.PRIORITY_BELOW_NORMAL) } catch { /* ignore */ }
     }
-    const stderrLines: string[] = []
+    const stderrTail = new StderrTail()
     let meta: VideoMeta | null = null
 
     proc.stderr.on('data', (data: Buffer) => {
       const chunk = data.toString()
-      stderrLines.push(chunk)
+      stderrTail.push(chunk)
 
       if (!meta) {
         const durMatch = chunk.match(/Duration: (\d{2}:\d{2}:\d{2}\.\d{2})/)
@@ -217,10 +215,10 @@ function runCompressPass(
     proc.on('close', (code: number | null) => {
       setFfmpegProc(null)
       if (isCancelled) {
-        resolve({ success: false, stderrLines })
+        resolve({ success: false, stderrText: stderrTail.toString() })
         return
       }
-      resolve({ success: code === 0, stderrLines })
+      resolve({ success: code === 0, stderrText: stderrTail.toString() })
     })
 
     proc.on('error', (err: Error) => {
@@ -254,7 +252,7 @@ export function compressVideo(opts: CompressOptions): Promise<boolean> {
       try {
         const pass1Result = await runCompressPass(pass1Args, opts, 'pass1')
         if (!pass1Result.success) {
-          reject(new Error(`FFmpeg 2-pass (pass 1) 失败:\n${extractErrorSummary(pass1Result.stderrLines)}`))
+          reject(new Error(`FFmpeg 2-pass (pass 1) 失败:\n${extractErrorSummary(pass1Result.stderrText)}`))
           return
         }
       } catch (e) {
@@ -276,7 +274,7 @@ export function compressVideo(opts: CompressOptions): Promise<boolean> {
         }
 
         if (!pass2Result.success) {
-          reject(new Error(`FFmpeg 2-pass (pass 2) 失败:\n${extractErrorSummary(pass2Result.stderrLines)}`))
+          reject(new Error(`FFmpeg 2-pass (pass 2) 失败:\n${extractErrorSummary(pass2Result.stderrText)}`))
           return
         }
 
@@ -299,7 +297,7 @@ export function compressVideo(opts: CompressOptions): Promise<boolean> {
           }
           return true
         }
-        throw new Error(`FFmpeg 压缩失败:\n${extractErrorSummary(result.stderrLines)}`)
+        throw new Error(`FFmpeg 压缩失败:\n${extractErrorSummary(result.stderrText)}`)
       }
 
       const isNvenc = (opts.codec || '').includes('nvenc')

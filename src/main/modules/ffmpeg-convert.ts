@@ -8,8 +8,10 @@ import {
   resetCancelled,
   setFfmpegProc,
   parseProgressLine,
-  timeToSeconds
+  timeToSeconds,
+  StderrTail
 } from './ffmpeg-shared'
+import { AUDIO_EXTENSIONS } from '@shared/mediaExt'
 
 export interface ConvertOptions {
   input: string
@@ -26,9 +28,6 @@ export interface BatchConvertOptions {
   onProgress?: ProgressCallback
 }
 
-/** 音频格式集合 */
-const AUDIO_FORMATS = new Set(['mp3', 'wav', 'flac', 'aac', 'ogg'])
-
 /** 根据目标格式和模式构建 ffmpeg 参数 */
 function buildArgs(opts: ConvertOptions): string[] {
   const { input, output, targetFormat, copy } = opts
@@ -39,7 +38,8 @@ function buildArgs(opts: ConvertOptions): string[] {
   }
 
   // 音频目标：去除视频流，ffmpeg 按扩展名自动选择编码器
-  if (AUDIO_FORMATS.has(targetFormat)) {
+  // 扩展名白名单来自 @shared/mediaExt，与渲染端「支持的音频格式」同一来源
+  if (AUDIO_EXTENSIONS.includes(targetFormat)) {
     return ['-i', input, '-vn', '-y', output]
   }
 
@@ -70,7 +70,7 @@ export function convertFormat(opts: ConvertOptions): Promise<boolean> {
     resetCancelled()
 
     const args = buildArgs(opts)
-    const stderrLines: string[] = []
+    const stderrTail = new StderrTail()
     let duration: number | null = null
 
     const proc = spawn(getFfmpegPath(), args)
@@ -78,7 +78,7 @@ export function convertFormat(opts: ConvertOptions): Promise<boolean> {
 
     proc.stderr.on('data', (data: Buffer) => {
       const chunk = data.toString()
-      stderrLines.push(chunk)
+      stderrTail.push(chunk)
 
       if (duration === null) {
         const durMatch = chunk.match(/Duration: (\d{2}:\d{2}:\d{2}\.\d{2})/)
@@ -113,7 +113,7 @@ export function convertFormat(opts: ConvertOptions): Promise<boolean> {
         }
         resolve(true)
       } else {
-        const errMsg = stderrLines.join('').slice(-500)
+        const errMsg = stderrTail.tail()
         if (opts.copy) {
           reject(new Error(`格式转换失败（编码可能不兼容，请尝试重编码模式）: ${errMsg}`))
         } else {

@@ -1,0 +1,17 @@
+# 统一编辑器基础格式（ESLint/Prettier 尚未接入，先约束缩进与换行）
+# 说明：仓库 core.autocrlf=true，提交入库仍是 LF；此处按规范值写 lf，工作区 CRLF 由 Git 负责转换
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+[*.md]
+trim_trailing_whitespace = false
+
+[*.{json,yml,yaml}]
+indent_size = 2

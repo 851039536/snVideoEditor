@@ -13,6 +13,7 @@ import {
   clearFfmpegProc,
   isCancelled,
   resetCancelled,
+  StderrTail,
   type ProgressCallback
 } from './ffmpeg-shared'
 import { getTempClipsDir } from './temp-paths'
@@ -110,13 +111,13 @@ export function changeSpeed(opts: SpeedChangeOptions): Promise<boolean> {
       } catch { /* ignore */ }
     }
 
-    const stderrLines: string[] = []
+    const stderrTail = new StderrTail()
     // 输出时长 = 原时长 / 速度（变速后的实际输出时长）
     const outputDuration = opts.duration / opts.speed
 
     proc.stderr.on('data', (data: Buffer) => {
       const chunk = data.toString()
-      stderrLines.push(chunk)
+      stderrTail.push(chunk)
       const parsed = parseProgressLine(chunk)
       if (parsed && opts.onProgress) {
         const current = timeToSeconds(parsed.time)
@@ -149,7 +150,7 @@ export function changeSpeed(opts: SpeedChangeOptions): Promise<boolean> {
         }
         resolve(true)
       } else {
-        reject(new Error(`FFmpeg 变速失败 (code: ${code}): ${stderrLines.join('').slice(-500)}`))
+        reject(new Error(`FFmpeg 变速失败 (code: ${code}): ${stderrTail.tail()}`))
       }
     })
 

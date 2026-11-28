@@ -80,6 +80,12 @@ const MD_CLEANUP_PATTERNS: [RegExp, string][] = [
 ]
 
 /**
+ * 需要清洗 Markdown 标记的扩展名。
+ * 注意不能用 @shared/mediaExt 的 TEXT_EXTENSIONS：其中含 txt，清洗会误删纯文本里的列表符号与标题井号。
+ */
+const MARKDOWN_EXTENSIONS = ['md', 'markdown']
+
+/**
  * 清洗 Markdown 格式标记，保留纯文本内容
  */
 export function cleanMarkdown(text: string): string {
@@ -200,8 +206,9 @@ export async function batchSynthesize(opts: BatchTtsOptions): Promise<{ success:
 
     try {
       let text = fs.readFileSync(input, 'utf-8')
-      // 对 .md 文件进行格式清洗
-      if (input.toLowerCase().endsWith('.md') || input.toLowerCase().endsWith('.markdown')) {
+      // 仅 Markdown 需要清洗格式标记，纯文本保持原文
+      const ext = path.extname(input).slice(1).toLowerCase()
+      if (MARKDOWN_EXTENSIONS.includes(ext)) {
         text = cleanMarkdown(text)
       }
 

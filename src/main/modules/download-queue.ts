@@ -4,7 +4,7 @@ import * as path from 'path'
 import * as fs from 'fs'
 import { downloadM3u8, type DownloadOptions } from './download'
 import { DownloadHistoryManager } from './download-history'
-import { loadQueueFile, saveQueueFile } from './download-queue-persist'
+import { loadQueueFile, saveQueueFile, DEFAULT_DOWNLOAD_FILE_NAME } from './download-queue-persist'
 import { killFfmpegProc } from './ffmpeg'
 import type { ChildProcess } from 'child_process'
 
@@ -94,11 +94,7 @@ export class DownloadQueueManager {
       )
     }
 
-    let fileName = opts.fileName || ''
-    if (!fileName) {
-      const parts = opts.output.replace(/\\/g, '/').split('/')
-      fileName = parts[parts.length - 1] || 'download.mp4'
-    }
+    const fileName = opts.fileName || path.basename(opts.output) || DEFAULT_DOWNLOAD_FILE_NAME
 
     const id = `dl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
     // Place cache directory next to the output file (same drive) so disk space

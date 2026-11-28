@@ -2,7 +2,7 @@ import { spawn } from 'child_process'
 import * as path from 'path'
 import * as fs from 'fs'
 import type { ProgressCallback } from './ffmpeg-shared'
-import { getFfmpegPath, isCancelled, resetCancelled, setFfmpegProc, clearFfmpegProc, wasProcCancelled } from './ffmpeg-shared'
+import { getFfmpegPath, isCancelled, resetCancelled, setFfmpegProc, clearFfmpegProc, wasProcCancelled, StderrTail } from './ffmpeg-shared'
 import { secondsToTimecode } from '@shared/time'
 
 export interface ScreenshotOptions {
@@ -52,10 +52,10 @@ export function captureScreenshot(opts: ScreenshotOptions): Promise<boolean> {
 
     const proc = spawn(getFfmpegPath(), args)
     setFfmpegProc(proc)
-    const stderrLines: string[] = []
+    const stderrTail = new StderrTail()
 
     proc.stderr.on('data', (data: Buffer) => {
-      stderrLines.push(data.toString())
+      stderrTail.push(data.toString())
     })
 
     proc.on('close', (code: number | null) => {
@@ -76,7 +76,7 @@ export function captureScreenshot(opts: ScreenshotOptions): Promise<boolean> {
         }
         resolve(true)
       } else {
-        reject(new Error(`FFmpeg 截图失败 (code: ${code}): ${stderrLines.join('').slice(-500)}`))
+        reject(new Error(`FFmpeg 截图失败 (code: ${code}): ${stderrTail.tail()}`))
       }
     })
 
@@ -128,7 +128,7 @@ export function generateThumbnailSprite(opts: ThumbnailSpriteOptions): Promise<T
 
     const extractProc = spawn(getFfmpegPath(), extractArgs)
     setFfmpegProc(extractProc)
-    const extractStderr: string[] = []
+    const extractStderr = new StderrTail()
 
     extractProc.stderr.on('data', (data: Buffer) => {
       extractStderr.push(data.toString())
@@ -142,7 +142,7 @@ export function generateThumbnailSprite(opts: ThumbnailSpriteOptions): Promise<T
         return
       }
       if (extractCode !== 0) {
-        const errMsg = extractStderr.join('').slice(-500)
+        const errMsg = extractStderr.tail()
         reject(new Error(`缩略图帧提取失败 (code: ${extractCode}): ${errMsg}`))
         return
       }
@@ -181,7 +181,7 @@ export function generateThumbnailSprite(opts: ThumbnailSpriteOptions): Promise<T
 
       const tileProc = spawn(getFfmpegPath(), tileArgs)
       setFfmpegProc(tileProc)
-      const tileStderr: string[] = []
+      const tileStderr = new StderrTail()
 
       tileProc.stderr.on('data', (data: Buffer) => {
         tileStderr.push(data.toString())
@@ -203,7 +203,7 @@ export function generateThumbnailSprite(opts: ThumbnailSpriteOptions): Promise<T
           return
         }
         if (tileCode !== 0) {
-          const errMsg = tileStderr.join('').slice(-500)
+          const errMsg = tileStderr.tail()
           reject(new Error(`缩略图拼接失败 (code: ${tileCode}): ${errMsg}`))
           return
         }

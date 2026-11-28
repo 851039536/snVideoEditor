@@ -401,8 +401,10 @@ async function convertLocalM3u8(
       }
     })
 
+    // stderr 读取本身出错时，把原因并入最终错误信息，避免只打日志丢掉现场
+    let stderrReadError = ''
     proc.stderr.on('error', (err: Error) => {
-      console.error('[convertLocalM3u8] stderr error:', err.message)
+      stderrReadError = err.message
     })
 
     proc.on('close', (code: number | null) => {
@@ -419,8 +421,9 @@ async function convertLocalM3u8(
         }
         resolve(true)
       } else {
-        const errOutput = stderrLines.join('')
-        reject(new Error(`FFmpeg 本地转码失败 (code: ${code}): ${errOutput.slice(-500)}`))
+        const errOutput = stderrLines.join('').slice(-500)
+        const errSuffix = stderrReadError ? `（stderr 读取失败: ${stderrReadError}）` : ''
+        reject(new Error(`FFmpeg 本地转码失败 (code: ${code}): ${errOutput}${errSuffix}`))
       }
     })
 

@@ -1,6 +1,10 @@
 // 下载队列的磁盘持久化：队列文件归一化与原子读写
+import * as path from 'path'
 import type { QueueItem } from './download-queue'
 import { readJsonFile, writeJsonFileAtomic } from './json-persist'
+
+/** 队列条目缺 fileName 时的兜底文件名（入队与持久化解析共用） */
+export const DEFAULT_DOWNLOAD_FILE_NAME = 'download.mp4'
 
 /** 队列文件结构（concurrency 为可选字段，缺失时沿用当前内存值） */
 export interface PersistedQueueFile {
@@ -55,7 +59,6 @@ function normalizeItems(list: unknown[]): QueueItem[] {
       continue
     }
     const progressRaw = (obj.progress ?? {}) as Record<string, unknown>
-    const parts = obj.output.replace(/\\/g, '/').split('/')
     result.push({
       id: obj.id,
       url: obj.url,
@@ -72,7 +75,7 @@ function normalizeItems(list: unknown[]): QueueItem[] {
       addedAt: normalizeNumber(obj.addedAt, Date.now()),
       fileName: typeof obj.fileName === 'string' && obj.fileName
         ? obj.fileName
-        : parts[parts.length - 1] || 'download.mp4',
+        : path.basename(obj.output) || DEFAULT_DOWNLOAD_FILE_NAME,
       pausedAtPercent: normalizeOptionalNumber(obj.pausedAtPercent),
       cachedDurationSec: normalizeOptionalNumber(obj.cachedDurationSec)
     })

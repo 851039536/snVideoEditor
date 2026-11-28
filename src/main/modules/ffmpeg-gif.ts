@@ -2,7 +2,7 @@ import { spawn } from 'child_process'
 import * as path from 'path'
 import * as fs from 'fs'
 import type { ProgressCallback } from './ffmpeg-shared'
-import { getFfmpegPath, isCancelled, resetCancelled, setFfmpegProc, parseProgressLine, timeToSeconds } from './ffmpeg-shared'
+import { getFfmpegPath, isCancelled, resetCancelled, setFfmpegProc, clearFfmpegProc, parseProgressLine, timeToSeconds, StderrTail } from './ffmpeg-shared'
 
 export interface GifOptions {
   input: string
@@ -33,6 +33,13 @@ export interface BatchGifOptions {
   onProgress?: ProgressCallback
 }
 
+/** 质量档位 → 调色板统计模式与抖动算法（模块级常量，避免每次转换重建） */
+const QUALITY_PRESETS: Record<GifOptions['quality'], { statsMode: string; dither: string }> = {
+  high: { statsMode: 'diff', dither: 'bayer:bayer_scale=5' },
+  medium: { statsMode: 'diff', dither: 'bayer:bayer_scale=3' },
+  low: { statsMode: 'full', dither: 'sierra2_4a' }
+}
+
 /**
  * Convert a video file to GIF using two-pass palette optimization
  */
@@ -45,12 +52,7 @@ export function convertToGif(opts: GifOptions): Promise<boolean> {
 
     resetCancelled()
 
-    const qualityMap = {
-      high: { statsMode: 'diff', dither: 'bayer:bayer_scale=5' },
-      medium: { statsMode: 'diff', dither: 'bayer:bayer_scale=3' },
-      low: { statsMode: 'full', dither: 'sierra2_4a' }
-    }
-    const q = qualityMap[opts.quality]
+    const q = QUALITY_PRESETS[opts.quality]
     const widthArg = opts.width > 0 ? `${opts.width}:-1` : '-1:-1'
     // 变速倍率（GIF 无音频，仅需视频 setpts）；输出时长 = 输入时长 / speed
     const speed = opts.speed && opts.speed > 0 ? opts.speed : 1
@@ -82,11 +84,13 @@ export function convertToGif(opts: GifOptions): Promise<boolean> {
       palettePath
     ]
 
-    const stderrLines: string[] = []
+    const stderrTail = new StderrTail()
     const paletteProc = spawn(getFfmpegPath(), paletteArgs)
     setFfmpegProc(paletteProc)
 
     paletteProc.on('close', (code: number | null) => {
+      // 调色板进程已结束，先摘掉全局进程引用（否则取消会 taskkill 已退出的进程）
+      clearFfmpegProc(paletteProc)
       if (isCancelled) {
         cleanup()
         resolve(false)
@@ -122,7 +126,7 @@ export function convertToGif(opts: GifOptions): Promise<boolean> {
 
       gifProc.stderr.on('data', (data: Buffer) => {
         const chunk = data.toString()
-        stderrLines.push(chunk)
+        stderrTail.push(chunk)
 
         if (!gifMeta) {
           const durMatch = chunk.match(/Duration: (\d{2}:\d{2}:\d{2}\.\d{2})/)
@@ -165,7 +169,7 @@ export function convertToGif(opts: GifOptions): Promise<boolean> {
           }
           resolve(true)
         } else {
-          reject(new Error(`FFmpeg GIF生成失败 (code: ${code}): ${stderrLines.join('').slice(-500)}`))
+          reject(new Error(`FFmpeg GIF生成失败 (code: ${code}): ${stderrTail.tail()}`))
         }
       })
 

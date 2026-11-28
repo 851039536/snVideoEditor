@@ -8,7 +8,8 @@ import {
   resetCancelled,
   setFfmpegProc,
   parseProgressLine,
-  timeToSeconds
+  timeToSeconds,
+  StderrTail
 } from './ffmpeg-shared'
 import { clamp } from '@shared/math'
 
@@ -107,7 +108,7 @@ export function adjustColor(opts: ColorAdjustOptions): Promise<boolean> {
       opts.output
     ]
 
-    const stderrLines: string[] = []
+    const stderrTail = new StderrTail()
     let duration: number | null = null
 
     const proc = spawn(getFfmpegPath(), args)
@@ -115,7 +116,7 @@ export function adjustColor(opts: ColorAdjustOptions): Promise<boolean> {
 
     proc.stderr.on('data', (data: Buffer) => {
       const chunk = data.toString()
-      stderrLines.push(chunk)
+      stderrTail.push(chunk)
 
       if (duration === null) {
         const durMatch = chunk.match(/Duration: (\d{2}:\d{2}:\d{2}\.\d{2})/)
@@ -150,7 +151,7 @@ export function adjustColor(opts: ColorAdjustOptions): Promise<boolean> {
         }
         resolve(true)
       } else {
-        reject(new Error(`FFmpeg 色彩调整失败 (code: ${code}): ${stderrLines.join('').slice(-500)}`))
+        reject(new Error(`FFmpeg 色彩调整失败 (code: ${code}): ${stderrTail.tail()}`))
       }
     })
 

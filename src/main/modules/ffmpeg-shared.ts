@@ -194,6 +194,33 @@ export function clearFfmpegProc(proc: ChildProcess): void {
 // 编解码器判断实现已收敛至 @shared/codec（双进程单一数据源），此处转出以兼容既有导入方
 export { isGpuCodec, isVp9Codec } from '@shared/codec'
 
+/**
+ * stderr 尾部缓冲：长时间转码的 stderr 可达数十 MB，而错误信息与错误行提取都只需要尾部内容。
+ * 只保留最近 maxChars 个字符，避免全量累积占用内存。
+ */
+export class StderrTail {
+  private buffer = ''
+
+  constructor(private readonly maxChars = 16384) {}
+
+  push(chunk: string): void {
+    this.buffer += chunk
+    if (this.buffer.length > this.maxChars) {
+      this.buffer = this.buffer.slice(-this.maxChars)
+    }
+  }
+
+  /** 尾部完整文本（供错误行提取使用） */
+  toString(): string {
+    return this.buffer
+  }
+
+  /** 取尾部若干字符，用于拼进用户可见的错误信息 */
+  tail(chars = 500): string {
+    return this.buffer.slice(-chars)
+  }
+}
+
 // ---- Shared interfaces ----
 export interface ProgressCallback {
   (data: { percent: number; currentFile: number; totalFiles: number; speed: string; eta: string; currentFileName?: string }): void

@@ -156,6 +156,7 @@ R3 其余规范项（注释 / 日志 / 异常 / 接口 / 文档）
 - **改什么**：`AUDIO_FORMATS` 改用 `AUDIO_EXTENSIONS`；TTS 的 Markdown 判断改用 `TEXT_EXTENSIONS`（或加一个 `isMarkdownFile`）。
 - **为什么改**：`@shared/mediaExt` 的存在意义就是「主进程与渲染端扩展名单一数据源」。现在主进程又自建了一份，新增格式（如 `m4b`）时必然漏改一处。
 - **风险**：低。注意 `AUDIO_FORMATS` 目前**不含** `m4a` / `wma` / `opus`（`AUDIO_EXTENSIONS` 含），直接替换会改变目标格式判断范围——需先确认格式转换页是否支持这些输出，**若不确定则保留原集合，只加注释说明差异原因**。
+  > 执行结论：已核对渲染端只提供 mp3/wav/flac/aac/ogg，直接改用共享白名单；详见文末执行记录「偏差 1」。
 - **验证**：转 mp3/flac/wav 正常；mp4 转 m4a 的行为与改动前一致（或明确记录为已修复）。
 
 ### R1-12 GIF 模块两处小冗余
@@ -341,6 +342,7 @@ R3 其余规范项（注释 / 日志 / 异常 / 接口 / 文档）
 - **为什么改**：`src/main` 5872 行**完全不在类型检查范围内**——`electron-vite` 用 esbuild 转译，不做类型校验。这意味着 R2 的所有签名调整（尤其 R2-07/R2-08）都没有编译期保护，只能靠手点。这是本次审查里**性价比最高的一条**。
 - **风险**：低（新增脚本，不改业务代码）。首次接入 lint 会暴露大量既有告警，建议第一版只开 `error` 级 + 关键规则（`no-floating-promises`、`no-unused-vars`、`no-explicit-any`），不要一次全开。
 - **验证**：故意改坏一个 main 里的类型引用，`npm run typecheck` 应报错。
+  > 执行结论：①③ 已落地（`tsc --noEmit -p tsconfig.node.json` 在 TS 5.9 下可与 `composite: true` 共存，实测覆盖 22 个 main 文件且 0 error）；② ESLint/Prettier 暂缓，见执行记录「偏差 4」。
 
 ### R3-02 统一分号风格
 - **位置**：用分号：`src/main/index.ts`、`src/preload/index.ts`、`src/preload/index.d.ts`；不用分号：其余 20 个文件
@@ -461,3 +463,81 @@ R3 其余规范项（注释 / 日志 / 异常 / 接口 / 文档）
 | 禁止主动发起纯重构（存量超标文件） | R2 全部、R3-10 | 需用户显式授权，或在真实功能变更中顺带完成 |
 | 禁止专门发起批量补注释的变更 | R3-04 | 拆散到各文件的其它改动中；或明确豁免 |
 | `if` 必须带花括号 | R3-12 单行风格 | 现状**已合规**（都有花括号），只是换行风格不一，属于风格而非规则问题 |
+
+---
+
+# 执行记录
+
+## 第一批（2026-11-28）：R1 全轮 + R3-01
+
+**范围**：R1 全部 14 项 + R3-01 的 ①③。基线提交 `bd20b64`，实际落地 **21 个文件、+329 / −280 行**（含新增 `types.ts` 108 行、`temp-paths.ts` 22 行、`StderrTail` 27 行）。
+
+### 1. 改了什么
+
+| 清单 ID | 文件 | 变更摘要 | 行数变化 |
+| --- | --- | --- | :--: |
+| R1-01 | `preload/index.ts`、`preload/index.d.ts`、**新增** `preload/types.ts` | 删除 141 行重复 interface；新建单一来源 `types.ts`（10 个类型）；两份文件改为 import + re-export | −141 / +108 |
+| R1-01 附带 | `tsconfig.web.json` | include 由 `src/preload/index.ts` 放宽为 `src/preload/**/*.ts`（composite 项目否则报 TS6307） | ±0 |
+| R1-02 | `main/index.ts` | 删除 3 处 `await import('electron')`，复用顶部静态 `shell` | −3 |
+| R1-03 | `ffmpeg-thumbnails.ts` | 删除 `toFileUrl` 里的空操作 `replace(/^([A-Za-z]):/, '$1:')` | −1 |
+| R1-04 | `ffmpeg-shared.ts` | 两处函数内 `require('child_process')` 改为顶部具名导入 `execSync` | −2 |
+| R1-05 | `ffmpeg-speed.ts` | `Promise.allSettled` 包同步 unlink → `for` + `rmSync({force:true})` | −2 |
+| R1-06 | `player.ts` | 解密后不可达的 `existsSync` 复检 → 改用 `decryptFile()` 返回值判断 | ±0 |
+| R1-07 | `lock.ts` | `acquireLock` 返回 `void`；文案由「锁等待超时」改为「超过租期」（本函数从不等待） | −1 |
+| R1-08 | `ffmpeg.ts` | 头部改为真实模块分工（中文，补齐 speed/color/convert，并注明「不是纯 barrel」） | +2 |
+| R1-09 | **新增** `temp-paths.ts`；`main/index.ts`、`ffmpeg-speed.ts` | 临时目录三处字面量合一，导出 `getTempClipsDir` / `clearTempClipsDir` | +22 / −13 |
+| R1-10 | `download-queue.ts`、`download-queue-persist.ts` | 手写路径拆段改 `path.basename`；`DEFAULT_DOWNLOAD_FILE_NAME` 放 persist 导出（避免 persist→queue 反向值依赖） | −6 |
+| R1-11 | `ffmpeg-convert.ts`、`tts.ts` | 音频目标格式改用 `@shared/mediaExt` 的 `AUDIO_EXTENSIONS`；TTS 的 Markdown 判断改本地 `MARKDOWN_EXTENSIONS` + `path.extname` | ±0 |
+| R1-12 | `ffmpeg-gif.ts` | `QUALITY_PRESETS` 提为模块常量；调色板进程 close 时 `clearFfmpegProc`（避免取消时 taskkill 已退出进程） | +5 |
+| R1-13 | `chromium-downloader.ts`、`preload/index.ts` | stderr 读取错误并入最终错误信息（不再只打日志）；preload catch 补前缀 | +5 |
+| R1-14 | `ffmpeg-shared.ts` + 7 个消费模块 | 新增 `StderrTail`（16KB 字符级尾缓冲），替换 11 处全量 stderr 累积 | +27 / −10 |
+| R3-01 | `package.json`、**新增** `.editorconfig` | `typecheck` 拆为 web+node 并串联；`.editorconfig` 约束缩进/换行 | +4 / +13 |
+
+### 2. 为什么（挑三条最有说服力的）
+
+1. **R1-01 不是风格问题，是契约漂移**：`index.d.ts` 有 `HistoryEntry`、`TtsVoicePreset`，`index.ts` 没有；`index.ts` 的 `checkDownloadDuplicate` 又用内联字面量重新描述了一遍 `HistoryEntry`。两份副本之间没有任何编译期关系，谁改漏了都要等运行时才炸。
+2. **R1-09 是真实故障面**：`getTempClipsDir`（创建）与 `window-all-closed`（删除）各自拼了一遍 `sn-video-clips` 路径，改一处忘一处就是「退出不清理、磁盘残留」。
+3. **R1-03 比死代码更贵**：`.replace(/^([A-Za-z]):/, '$1:')` 什么都没做，但会让后来者以为「这里处理过 Windows 盘符路径」，从而在真需要处理时跳过。
+
+### 3. 验证结果
+
+| 检查项 | 命令 | 结果 |
+| --- | --- | --- |
+| 渲染端 + preload + shared 类型 | `npm run typecheck:web` | ✅ 0 error |
+| 主进程类型（**此前从未被检查**） | `npm run typecheck:node` | ✅ 0 error，覆盖 22 个 `src/main` 文件 |
+| 未使用局部/参数（替代 lint 的最小代理） | `tsc -p tsconfig.node.json --noUnusedLocals --noUnusedParameters` | ✅ 0 error（说明删除的导入无残留） |
+| 构建 / 运行时 | — | 按 AGENTS 未执行 `build`，待你 `npm run dev` 手工验证 |
+
+### 4. 与清单的偏差（4 处，均已落到代码注释）
+
+1. **R1-11 音频格式**：清单给了「不确定就保留原集合」的退路。已核对渲染端 `FormatConvert/types` 只提供 mp3/wav/flac/aac/ogg，UI 可达路径行为不变，故直接改用 `AUDIO_EXTENSIONS`。理论差异只在「绕过 UI 直接经 IPC 传 m4a/wma/opus」时走 `-vn` 音频路径——这是修正而非回归。
+2. **R1-11 TTS**：清单写「改用 TEXT_EXTENSIONS」，实际改为本地 `MARKDOWN_EXTENSIONS`。原因：`TEXT_EXTENSIONS` 含 `txt`，而 `cleanMarkdown` 会删掉纯文本的 `- ` 列表符号与 `#` 标题，属于行为变更。取舍已写进代码注释。
+3. **R1-14**：清单写「环球形尾部保留」，实际用 `StderrTail` 类封装（字符级 16KB），7 个模块统一。`chromium-downloader.ts` 保持原样——它本来就有 50 行上限，已达标。
+4. **R3-01**：只落地 `typecheck:node` 与 `.editorconfig`；**ESLint / Prettier 未安装**。原因：需联网写 lockfile，且任何首版规则集都会先喷大量存量告警；它的自然落点是 R3-02（分号统一）那次纯格式提交。命令：
+
+```bash
+npm i -D eslint @typescript-eslint/parser @typescript-eslint/eslint-plugin eslint-plugin-vue prettier
+```
+
+### 5. 风险与回归点
+
+| 等级 | 项 | 最小验证 |
+| :--: | --- | --- |
+| 中 | R1-01 类型单源 | `npm run dev` 后任一页面操作一次；渲染端 4 处 `import type ... from preload/index` 签名未变 |
+| 中 | R1-06 播放前解密改判返回值 | 加密文件 → 播放器播放；错误密码应提示「密码错误」而非「未生成输出文件」 |
+| 低 | R1-09 临时目录 | 变速合并跑一次，退出后 `%TEMP%\sn-video-clips` 不存在 |
+| 低 | R1-11 格式转换 | mp4 → mp3 / flac 各转一次 |
+| 低 | R1-12 GIF | 正常转换一次 + 转换中取消一次 |
+| 低 | R1-14 StderrTail | 故意让转码失败，错误信息仍包含 ffmpeg 关键错误行 |
+
+**回滚成本**：本批未改任何 IPC 通道名与 `preload` 对外签名，也不触碰加密字节契约，单点 `git revert` 即可。
+
+### 6. 遗留观察
+
+- **本批工作被一个外部提交切成了两半**：`5a1f630`（22:37）已经包含了 R1-01~R1-09 与本文档，而 R1-10~R1-14、R3-01 仍在工作区未提交。该提交不是我做的，提交前请确认是否符合预期。
+- `tsconfig.node.tsbuildinfo` / `tsconfig.web.tsbuildinfo` 是**被 Git 跟踪的构建产物**，每次 `typecheck` 都会被改写，导致工作区出现无意义 diff。建议追加 `.gitignore` 并 `git rm --cached`（会改变跟踪状态，未擅自执行）。
+- `main/index.ts` 763 行仍超 500 硬阈值，`src/main` 合计约 5900 行；规模问题留给 R2-06。
+
+### 7. 下一批建议
+
+先做 **R2-02（probe 三合一）+ R2-14（解除循环依赖）** 作为 R2-01 的热身：两者改动局部、验证路径短（元数据比对 / 变速合并跑一次），且 R2-14 消除的循环依赖会让 R2-01 的模块搬移更安全。R2-01 本身建议按 `convert → color → gif → compress → speed → split/merge` 的顺序逐模块迁移，每迁一个单独提交。
