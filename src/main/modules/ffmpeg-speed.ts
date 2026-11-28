@@ -1,21 +1,12 @@
 // 视频变速 ffmpeg 滤镜处理（setpts + atempo 链）与批量变速合并编排
 
-import { spawn } from 'child_process'
+// 视频变速 ffmpeg 滤镜处理（setpts + atempo 链）与批量变速合并编排
+
 import * as path from 'path'
 import * as fs from 'fs'
-import * as os from 'os'
 
-import {
-  getFfmpegPath,
-  parseProgressLine,
-  timeToSeconds,
-  setFfmpegProc,
-  clearFfmpegProc,
-  isCancelled,
-  resetCancelled,
-  StderrTail,
-  type ProgressCallback
-} from './ffmpeg-shared'
+import { isCancelled, resetCancelled, type ProgressCallback } from './ffmpeg-shared'
+import { runFfmpeg } from './ffmpeg-runner'
 import { getTempClipsDir } from './temp-paths'
 import { splitVideo, mergeVideos } from './ffmpeg-split-merge'
 
@@ -64,101 +55,57 @@ function buildAtempoChain(speed: number): string {
 
 // ─── changeSpeed ──────────────────────────────────────────────────────────────
 
-export function changeSpeed(opts: SpeedChangeOptions): Promise<boolean> {
-  return new Promise((resolve, reject) => {
-    if (!fs.existsSync(opts.input)) {
-      reject(new Error(`输入文件不存在: ${opts.input}`))
-      return
-    }
+export async function changeSpeed(opts: SpeedChangeOptions): Promise<boolean> {
+  if (!fs.existsSync(opts.input)) {
+    throw new Error(`输入文件不存在: ${opts.input}`)
+  }
+  if (opts.speed <= 0) {
+    throw new Error('速度倍率必须大于 0')
+  }
 
-    if (opts.speed <= 0) {
-      reject(new Error('速度倍率必须大于 0'))
-      return
-    }
+  resetCancelled()
 
-    resetCancelled()
+  // speed=1.0 且未强制重编码时无需滤镜，直接流拷贝截取
+  const isUnitySpeed = Math.abs(opts.speed - 1.0) < 0.001 && !opts.forceReencode
 
-    // speed=1.0 且未强制重编码时无需滤镜，直接流拷贝截取
-    const isUnitySpeed = Math.abs(opts.speed - 1.0) < 0.001 && !opts.forceReencode
+  const args: string[] = [
+    '-ss', String(opts.startTime),
+    '-i', opts.input,
+    '-t', String(opts.duration)
+  ]
 
-    const args: string[] = [
-      '-ss', String(opts.startTime),
-      '-i', opts.input,
-      '-t', String(opts.duration)
-    ]
+  if (isUnitySpeed) {
+    args.push('-c', 'copy', '-avoid_negative_ts', 'make_zero')
+  } else {
+    // fps=30 归一化输出帧率，确保批量变速各段 time_base 一致，使 concat -c copy 合并正确
+    args.push(
+      '-filter:v', `setpts=PTS/${opts.speed},fps=30`,
+      '-filter:a', buildAtempoChain(opts.speed),
+      '-c:v', 'libx264', '-crf', '18', '-preset', 'fast',
+      '-async', '1'
+    )
+  }
 
-    if (isUnitySpeed) {
-      args.push('-c', 'copy', '-avoid_negative_ts', 'make_zero')
-    } else {
-      // fps=30 归一化输出帧率，确保批量变速各段 time_base 一致，使 concat -c copy 合并正确
-      args.push(
-        '-filter:v', `setpts=PTS/${opts.speed},fps=30`,
-        '-filter:a', buildAtempoChain(opts.speed),
-        '-c:v', 'libx264', '-crf', '18', '-preset', 'fast',
-        '-async', '1'
-      )
-    }
+  args.push('-y', opts.output)
 
-    args.push('-y', opts.output)
+  // 输出时长 = 原时长 / 速度（变速后的实际输出时长），直接作为进度分母
+  const outputDuration = opts.duration / opts.speed
 
-    const proc = spawn(getFfmpegPath(), args)
-    setFfmpegProc(proc)
-
-    // 降低进程优先级，避免重编码占满 CPU 导致系统卡顿
-    if (process.platform === 'win32' && proc.pid) {
-      try {
-        os.setPriority(proc.pid, os.constants.priority.PRIORITY_BELOW_NORMAL)
-      } catch { /* ignore */ }
-    }
-
-    const stderrTail = new StderrTail()
-    // 输出时长 = 原时长 / 速度（变速后的实际输出时长）
-    const outputDuration = opts.duration / opts.speed
-
-    proc.stderr.on('data', (data: Buffer) => {
-      const chunk = data.toString()
-      stderrTail.push(chunk)
-      const parsed = parseProgressLine(chunk)
-      if (parsed && opts.onProgress) {
-        const current = timeToSeconds(parsed.time)
-        const percent = Math.min(Math.round((current / outputDuration) * 100), 99)
-        opts.onProgress({
-          percent,
-          currentFile: 1,
-          totalFiles: 1,
-          speed: parsed.speed,
-          eta: parsed.time
-        })
-      }
-    })
-
-    proc.on('close', (code: number | null) => {
-      clearFfmpegProc(proc)
-      if (isCancelled) {
-        resolve(false)
-        return
-      }
-      if (code === 0) {
-        if (opts.onProgress) {
-          opts.onProgress({
-            percent: 100,
-            currentFile: 1,
-            totalFiles: 1,
-            speed: '完成',
-            eta: '0:00'
-          })
-        }
-        resolve(true)
-      } else {
-        reject(new Error(`FFmpeg 变速失败 (code: ${code}): ${stderrTail.tail()}`))
-      }
-    })
-
-    proc.on('error', (err: Error) => {
-      clearFfmpegProc(proc)
-      reject(new Error(`启动 FFmpeg 失败 (${getFfmpegPath()}): ${err.message}`))
-    })
+  const result = await runFfmpeg({
+    args,
+    totalDuration: outputDuration,
+    mapPercent: (currentSec) => (outputDuration > 0 ? (currentSec / outputDuration) * 100 : 0),
+    lowerPriority: true,
+    onProgress: opts.onProgress
   })
+
+  if (result.cancelled) {
+    return false
+  }
+  if (!result.ok) {
+    throw new Error(`FFmpeg 变速失败 (code: ${result.exitCode}): ${result.stderr.tail()}`)
+  }
+  return true
 }
 
 // ─── 批量变速合并 ──────────────────────────────────────────────────────────────

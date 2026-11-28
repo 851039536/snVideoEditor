@@ -1,16 +1,8 @@
 // 视频色彩调整 ffmpeg 滤镜处理
-import { spawn } from 'child_process'
 import * as fs from 'fs'
 import type { ProgressCallback } from './ffmpeg-shared'
-import {
-  getFfmpegPath,
-  isCancelled,
-  resetCancelled,
-  setFfmpegProc,
-  parseProgressLine,
-  timeToSeconds,
-  StderrTail
-} from './ffmpeg-shared'
+import { isCancelled, resetCancelled } from './ffmpeg-shared'
+import { runFfmpeg } from './ffmpeg-runner'
 import { clamp } from '@shared/math'
 
 export interface ColorAdjustOptions {
@@ -75,29 +67,31 @@ function buildFilterChain(brightness: number, contrast: number, saturation: numb
 /**
  * 对单个视频文件执行色彩调整
  */
-export function adjustColor(opts: ColorAdjustOptions): Promise<boolean> {
-  return new Promise((resolve, reject) => {
-    if (!fs.existsSync(opts.input)) {
-      reject(new Error(`输入文件不存在: ${opts.input}`))
-      return
-    }
+export async function adjustColor(opts: ColorAdjustOptions): Promise<boolean> {
+  if (!fs.existsSync(opts.input)) {
+    throw new Error(`输入文件不存在: ${opts.input}`)
+  }
 
-    resetCancelled()
+  resetCancelled()
 
-    const { brightness, contrast, saturation, temperature } = clampParams(opts)
-    const filterChain = buildFilterChain(brightness, contrast, saturation, temperature)
+  const { brightness, contrast, saturation, temperature } = clampParams(opts)
+  const filterChain = buildFilterChain(brightness, contrast, saturation, temperature)
 
-    // 若所有参数均为默认值，直接复制文件
-    if (!filterChain) {
-      fs.copyFileSync(opts.input, opts.output)
-      if (opts.onProgress) {
-        opts.onProgress({ percent: 100, currentFile: 1, totalFiles: 1, speed: '完成', eta: '0:00' })
-      }
-      resolve(true)
-      return
-    }
+  // 所有参数均为默认值时无滤镜可加，直接复制文件
+  if (!filterChain) {
+    fs.copyFileSync(opts.input, opts.output)
+    opts.onProgress?.({
+      percent: 100,
+      currentFile: 1,
+      totalFiles: 1,
+      speed: '完成',
+      eta: '0:00'
+    })
+    return true
+  }
 
-    const args = [
+  const result = await runFfmpeg({
+    args: [
       '-i', opts.input,
       '-vf', filterChain,
       '-c:v', 'libx264',
@@ -106,60 +100,17 @@ export function adjustColor(opts: ColorAdjustOptions): Promise<boolean> {
       '-c:a', 'copy',
       '-y',
       opts.output
-    ]
-
-    const stderrTail = new StderrTail()
-    let duration: number | null = null
-
-    const proc = spawn(getFfmpegPath(), args)
-    setFfmpegProc(proc)
-
-    proc.stderr.on('data', (data: Buffer) => {
-      const chunk = data.toString()
-      stderrTail.push(chunk)
-
-      if (duration === null) {
-        const durMatch = chunk.match(/Duration: (\d{2}:\d{2}:\d{2}\.\d{2})/)
-        if (durMatch) {
-          duration = timeToSeconds(durMatch[1])
-        }
-      }
-
-      const parsed = parseProgressLine(chunk)
-      if (parsed && duration && opts.onProgress) {
-        const current = timeToSeconds(parsed.time)
-        const percent = Math.min(Math.round((current / duration) * 100), 99)
-        opts.onProgress({
-          percent,
-          currentFile: 1,
-          totalFiles: 1,
-          speed: parsed.speed,
-          eta: parsed.time
-        })
-      }
-    })
-
-    proc.on('close', (code: number | null) => {
-      setFfmpegProc(null)
-      if (isCancelled) {
-        resolve(false)
-        return
-      }
-      if (code === 0) {
-        if (opts.onProgress) {
-          opts.onProgress({ percent: 100, currentFile: 1, totalFiles: 1, speed: '完成', eta: '0:00' })
-        }
-        resolve(true)
-      } else {
-        reject(new Error(`FFmpeg 色彩调整失败 (code: ${code}): ${stderrTail.tail()}`))
-      }
-    })
-
-    proc.on('error', (err: Error) => {
-      setFfmpegProc(null)
-      reject(new Error(`启动 FFmpeg 失败 (${getFfmpegPath()}): ${err.message}`))
-    })
+    ],
+    onProgress: opts.onProgress
   })
+
+  if (result.cancelled) {
+    return false
+  }
+  if (!result.ok) {
+    throw new Error(`FFmpeg 色彩调整失败 (code: ${result.exitCode}): ${result.stderr.tail()}`)
+  }
+  return true
 }
 
 /**

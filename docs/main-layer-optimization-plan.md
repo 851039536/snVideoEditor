@@ -200,6 +200,7 @@ R3 其余规范项（注释 / 日志 / 异常 / 接口 / 文档）
 - **为什么改**：这 11 份副本已经**语义漂移**：`percent` 上限有的 99 有的 100；取消判断有的用 `isCancelled`、有的用 `isCancelled || wasProcCancelled`、有的用 `abortSignal.aborted`；`setFfmpegProc(null)` 与 `clearFfmpegProc(proc)` 混用（见 R3-06）。任何一处进度/取消 bug 都需要改 11 遍，且必然漏改。
 - **风险**：**高**——一次触及 8 个文件、所有操作的错误路径。建议：先抽 `runFfmpeg` 但**只迁移 2 个最简单模块**（convert、color），跑通验证清单 #2/#3 后再迁移其余；每迁一个提交一次。若中途出现"进度卡住/取消不生效"，按模块回滚，不要回滚整批。
 - **验证**：0.5 节 #2~#5 全跑；外加"任务运行中关闭窗口"（`sendProgress` 的 sender 已销毁路径）。
+  > 执行结论：已落地 `ffmpeg-runner.ts` 并迁移 convert / color / speed 三个模块，其余四组留待下一批（详见第三批执行记录）。
 
 ### R2-02 三份 ffprobe 探测合一
 - **位置**：`ffmpeg.ts:156-172`（`probeDuration`）、`277-332`（`getVideoMeta`）、`345-399`（`getAudioMeta`）
@@ -597,3 +598,68 @@ npm i -D eslint @typescript-eslint/parser @typescript-eslint/eslint-plugin eslin
 ### 6. 下一批
 
 R2-01（统一 ffmpeg 执行器）现在只剩 **7 处**手写骨架（`split`、`merge`、`compress`、`convert`、`color`、`gif`、`thumbnails`×2）。建议顺序：`convert → color → gif → speed → compress → split/merge`，每迁一个模块单独提交并跑一次对应功能。顺带可把环检测脚本正式化为 `npm run check:cycles`。
+
+---
+
+## 第三批（2026-11-28）：R2-01（一）—— 统一执行器 + 迁移 3 个模块
+
+**范围**：新增 `ffmpeg-runner.ts`，并把 `convert` / `color` / `speed` 三个模块从手写骨架切到 runner 上。
+
+### 1. 改了什么
+
+| 清单 ID | 文件 | 变更摘要 | 行数变化 |
+| --- | --- | --- | :--: |
+| R2-01 | **新增** `ffmpeg-runner.ts` | `runFfmpeg()` 统一负责 spawn、stderr 尾缓冲、Duration 解析、进度映射、取消判定、退出码与完成事件 | 新增 156 |
+| R2-01 | `ffmpeg-convert.ts` | 删除 ~55 行手写骨架（stderr 解析 / close / error / 完成事件） | 169 → 117 |
+| R2-01 | `ffmpeg-color.ts` | 同上 | 202 → 153 |
+| R2-01 | `ffmpeg-speed.ts` | `changeSpeed` 迁移；`batchSpeedMerge` 的编排（分段/合并/清理）未动 | 298 → 245 |
+
+runner 的关键契约：
+
+- 返回 `{ ok, cancelled, exitCode, durationSec, stderr }`；**非 0 退出不抛错**，错误文案仍由各模块决定，保证每条链路的中文提示不变。
+- 仅 spawn 失败时 reject（沿用「启动 FFmpeg 失败 (...)」）。
+- 取消判定用 `wasProcCancelled(proc) || isCancelled`——前者覆盖「取消后全局标志被下一次操作 reset」的窗口，这与既有各模块的判定方式一致。
+- `mapPercent(currentSec, totalSec)` 让「已知时长」的模块（变速）与「从 stderr 解析时长」的模块（转换/色彩）走同一条路径；`maxPercent` 默认 99，成功时自动补一条 100% 完成事件。
+- `lowerPriority` / `registerProc` / `onProc` / `onStderr` 为后续 gif（双阶段）、compress（pass1 静默）、下载（外部取消）预留的开关。
+
+### 2. 为什么
+
+三份骨架已经开始漂移：转换/色彩用 `setFfmpegProc(null)` 无条件清全局引用，变速用 `clearFfmpegProc(proc)`（只清自己）；进度上限三处各写一遍 99；进程降优先级只有变速在做。抽成 runner 后，这些差异变成一处定义、一处修改。
+
+### 3. 验证（本批做了真实运行，不再只有类型检查）
+
+| 检查项 | 结果 |
+| --- | --- |
+| `npm run typecheck`（web + node） | ✅ 0 error |
+| `--noUnusedLocals --noUnusedParameters` | ✅ 0 error（迁移后未使用的 import 已清） |
+| esbuild 全量 bundle `src/main/index.ts` | ✅ 成功 |
+| **无头端到端**（esbuild 打包 + `electron` 轻量 stub，纯 node 下跑真实 ffmpeg，3s 测试视频） | ✅ 见下 |
+
+无头端到端结果：
+
+| 场景 | 结果 |
+| --- | --- |
+| mp4 → mkv 转换 | `ok=true`，进度事件 `[93, 100]` |
+| 色彩调整（brightness 0.2） | `ok=true`，进度事件 `[93, 100]` |
+| 变速 2x（已知时长分支） | `ok=true`，进度事件 `[99, 100]` |
+| 非法目标格式 `xyz` | 抛出 `格式转换失败 (code: …): <stderr 摘要>`，未被吞掉 |
+| 20s 视频编码到 41% 时取消 | `resolved:false`，进度停在 41%，**未**补发 100% 终态，未抛错 |
+
+### 4. 偏差（3 处）
+
+1. **runner 放在新文件 `ffmpeg-runner.ts`**，而不是清单写的 `ffmpeg-shared.ts`：shared 已 281 行、职责是「二进制解析/取消/进度解析」这类基础设施，runner 是「一次执行的编排」，分开更好读。
+2. **进度上限统一为 99**（`maxPercent` 可覆盖）。原 `splitVideo` 能到 100，迁移它时会出现 99→100 的 1% 跳变，可接受。
+3. **本批只迁 3 个模块**：`gif`（双阶段映射 30→95）、`compress`（pass1 静默 + 三级回退）、`thumbnails`（本就不上报进度）、`split`/`merge`（已知时长 + concat 生命周期）留到下一批，避免一次性改动过大。
+
+### 5. 风险与回归点
+
+| 等级 | 项 | 最小验证 |
+| :--: | --- | --- |
+| 中 | 进度事件密度 | 3s 小视频实测只有 2 条事件（编码太快）；用 1 分钟以上的视频确认进度条平滑推进、不长时间停在 0 |
+| 低 | Windows 退出码显示 | 非 0 退出时错误里可能出现 `4294967274`（-22 的无符号形式）。**旧代码同样如此**，建议在 R3-06 统一按 `code >>> 0` 取低 8 位显示 |
+| 低 | 取消后的残留半截文件 | 转换/变速取消后不清理输出（与改动前一致），属 R3 清理项 |
+| 低 | 进程优先级 | 变速仍在 Windows 下降优先级；转换/色彩保持原样 |
+
+### 6. 下一批
+
+`gif`（`maxPercent: 95` + 30→95 映射）→ `compress`（`reportProgress: false` + 三级回退）→ `thumbnails`（不传 onProgress）→ `split`/`merge`（`totalDuration` + concat 列表改 `try/finally`）。全部迁完后，各模块里 `setFfmpegProc(null)` 的无条件清理应归零，只剩 runner 内的 `clearFfmpegProc`。
