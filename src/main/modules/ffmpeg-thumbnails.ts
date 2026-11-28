@@ -1,8 +1,9 @@
-import { spawn } from 'child_process'
+// 截图与缩略图雪碧图生成（含 WebVTT 索引）
 import * as path from 'path'
 import * as fs from 'fs'
 import type { ProgressCallback } from './ffmpeg-shared'
-import { getFfmpegPath, isCancelled, resetCancelled, setFfmpegProc, clearFfmpegProc, wasProcCancelled, StderrTail } from './ffmpeg-shared'
+import { resetCancelled } from './ffmpeg-shared'
+import { runFfmpeg } from './ffmpeg-runner'
 import { secondsToTimecode } from '@shared/time'
 
 export interface ScreenshotOptions {
@@ -30,219 +31,151 @@ export interface ThumbnailSpriteResult {
 }
 
 /**
- * Capture a single screenshot frame from a video at a specific time.
+ * 截取指定时间点的单帧图片
  */
-export function captureScreenshot(opts: ScreenshotOptions): Promise<boolean> {
-  return new Promise((resolve, reject) => {
-    if (!fs.existsSync(opts.input)) {
-      reject(new Error(`输入文件不存在: ${opts.input}`))
-      return
-    }
+export async function captureScreenshot(opts: ScreenshotOptions): Promise<boolean> {
+  if (!fs.existsSync(opts.input)) {
+    throw new Error(`输入文件不存在: ${opts.input}`)
+  }
 
-    resetCancelled()
+  resetCancelled()
 
-    const args = [
+  const result = await runFfmpeg({
+    args: [
       '-ss', String(opts.time),
       '-i', opts.input,
       '-vframes', '1',
       '-q:v', '2',
       '-y',
       opts.output
-    ]
-
-    const proc = spawn(getFfmpegPath(), args)
-    setFfmpegProc(proc)
-    const stderrTail = new StderrTail()
-
-    proc.stderr.on('data', (data: Buffer) => {
-      stderrTail.push(data.toString())
-    })
-
-    proc.on('close', (code: number | null) => {
-      clearFfmpegProc(proc)
-      if (isCancelled || wasProcCancelled(proc)) {
-        resolve(false)
-        return
-      }
-      if (code === 0) {
-        if (opts.onProgress) {
-          opts.onProgress({
-            percent: 100,
-            currentFile: 1,
-            totalFiles: 1,
-            speed: '完成',
-            eta: '0:00'
-          })
-        }
-        resolve(true)
-      } else {
-        reject(new Error(`FFmpeg 截图失败 (code: ${code}): ${stderrTail.tail()}`))
-      }
-    })
-
-    proc.on('error', (err: Error) => {
-      clearFfmpegProc(proc)
-      reject(new Error(`启动 FFmpeg 失败 (${getFfmpegPath()}): ${err.message}`))
-    })
+    ],
+    onProgress: opts.onProgress
   })
+
+  if (result.cancelled) {
+    return false
+  }
+  if (!result.ok) {
+    throw new Error(`FFmpeg 截图失败 (code: ${result.exitCode}): ${result.stderr.tail()}`)
+  }
+  return true
 }
 
 /**
- * Generate thumbnail sprite + VTT for Plyr previewThumbnails.
+ * 生成缩略图雪碧图 + VTT 索引（供播放器预览）
  */
-export function generateThumbnailSprite(opts: ThumbnailSpriteOptions): Promise<ThumbnailSpriteResult> {
-  return new Promise((resolve, reject) => {
-    if (!fs.existsSync(opts.input)) {
-      reject(new Error(`输入文件不存在: ${opts.input}`))
-      return
-    }
+export async function generateThumbnailSprite(
+  opts: ThumbnailSpriteOptions
+): Promise<ThumbnailSpriteResult> {
+  if (!fs.existsSync(opts.input)) {
+    throw new Error(`输入文件不存在: ${opts.input}`)
+  }
 
-    const thumbW = opts.thumbWidth ?? 160
-    const thumbH = opts.thumbHeight ?? 90
-    const interval = opts.interval ?? 5
-    const cols = opts.cols ?? 10
+  const thumbW = opts.thumbWidth ?? 160
+  const thumbH = opts.thumbHeight ?? 90
+  const interval = opts.interval ?? 5
+  const cols = opts.cols ?? 10
 
-    if (!fs.existsSync(opts.outputDir)) {
-      fs.mkdirSync(opts.outputDir, { recursive: true })
-    }
+  fs.mkdirSync(opts.outputDir, { recursive: true })
+  const framesDir = path.join(opts.outputDir, 'frames')
+  fs.mkdirSync(framesDir, { recursive: true })
 
-    const framesDir = path.join(opts.outputDir, 'frames')
-    if (!fs.existsSync(framesDir)) {
-      fs.mkdirSync(framesDir, { recursive: true })
-    }
+  const spritePath = path.join(opts.outputDir, 'sprite.jpg')
+  const vttPath = path.join(opts.outputDir, 'sprite.vtt')
+  const concatFile = path.join(opts.outputDir, 'frames.txt')
 
-    const spritePath = path.join(opts.outputDir, 'sprite.jpg')
-    const vttPath = path.join(opts.outputDir, 'sprite.vtt')
+  resetCancelled()
 
-    resetCancelled()
-
-    // Step 1: Extract frames at interval
-    const framePattern = path.join(framesDir, 'thumb_%04d.jpg')
-    const extractArgs = [
+  // 第一遍：按间隔抽帧
+  const extractResult = await runFfmpeg({
+    args: [
       '-i', opts.input,
       '-vf', `fps=1/${interval},scale=${thumbW}:${thumbH}:force_original_aspect_ratio=decrease,pad=${thumbW}:${thumbH}:(ow-iw)/2:(oh-ih)/2`,
       '-q:v', '3',
       '-y',
-      framePattern
-    ]
-
-    const extractProc = spawn(getFfmpegPath(), extractArgs)
-    setFfmpegProc(extractProc)
-    const extractStderr = new StderrTail()
-
-    extractProc.stderr.on('data', (data: Buffer) => {
-      extractStderr.push(data.toString())
-    })
-
-    extractProc.on('close', (extractCode: number | null) => {
-      clearFfmpegProc(extractProc)
-      if (isCancelled || wasProcCancelled(extractProc)) {
-        cleanupThumbnailDir(opts.outputDir)
-        resolve({ spriteUrl: '', vttUrl: '', count: 0, interval })
-        return
-      }
-      if (extractCode !== 0) {
-        const errMsg = extractStderr.tail()
-        reject(new Error(`缩略图帧提取失败 (code: ${extractCode}): ${errMsg}`))
-        return
-      }
-
-      // Count extracted frames
-      const frameFiles = fs.readdirSync(framesDir)
-        .filter((f) => f.startsWith('thumb_') && f.endsWith('.jpg'))
-        .sort()
-
-      const count = frameFiles.length
-      if (count === 0) {
-        reject(new Error('未提取到任何缩略图帧'))
-        return
-      }
-
-      if (opts.onProgress) {
-        opts.onProgress({ percent: 50, currentFile: 1, totalFiles: 1, speed: '正在拼接', eta: '' })
-      }
-
-      // Step 2: Tile frames into sprite
-      const rows = Math.ceil(count / cols)
-      const inputFiles = frameFiles.map((f) => `file '${path.join(framesDir, f).replace(/\\/g, '/')}'`)
-      const concatFile = path.join(opts.outputDir, 'frames.txt')
-      fs.writeFileSync(concatFile, inputFiles.join('\n'), 'utf-8')
-
-      const tileArgs = [
-        '-f', 'concat',
-        '-safe', '0',
-        '-i', concatFile,
-        '-vf', `tile=${cols}x${rows}:padding=0:margin=0`,
-        '-q:v', '3',
-        '-frames:v', '1',
-        '-y',
-        spritePath
-      ]
-
-      const tileProc = spawn(getFfmpegPath(), tileArgs)
-      setFfmpegProc(tileProc)
-      const tileStderr = new StderrTail()
-
-      tileProc.stderr.on('data', (data: Buffer) => {
-        tileStderr.push(data.toString())
-      })
-
-      tileProc.on('close', (tileCode: number | null) => {
-        clearFfmpegProc(tileProc)
-        try { fs.unlinkSync(concatFile) } catch { /* ignore */ }
-        try {
-          for (const f of frameFiles) {
-            fs.unlinkSync(path.join(framesDir, f))
-          }
-          fs.rmdirSync(framesDir)
-        } catch { /* ignore */ }
-
-        if (isCancelled || wasProcCancelled(tileProc)) {
-          cleanupThumbnailDir(opts.outputDir)
-          resolve({ spriteUrl: '', vttUrl: '', count: 0, interval })
-          return
-        }
-        if (tileCode !== 0) {
-          const errMsg = tileStderr.tail()
-          reject(new Error(`缩略图拼接失败 (code: ${tileCode}): ${errMsg}`))
-          return
-        }
-
-        if (opts.onProgress) {
-          opts.onProgress({ percent: 80, currentFile: 1, totalFiles: 1, speed: '正在生成索引', eta: '' })
-        }
-
-        // Step 3: Generate VTT
-        generateThumbnailVtt(vttPath, spritePath, count, interval, thumbW, thumbH, cols)
-
-        if (opts.onProgress) {
-          opts.onProgress({ percent: 100, currentFile: 1, totalFiles: 1, speed: '完成', eta: '0:00' })
-        }
-
-        const toFileUrl = (p: string): string => {
-          const abs = path.resolve(p)
-          return 'file:///' + abs.replace(/\\/g, '/')
-        }
-
-        resolve({
-          spriteUrl: toFileUrl(spritePath),
-          vttUrl: toFileUrl(vttPath),
-          count,
-          interval
-        })
-      })
-
-      tileProc.on('error', (err: Error) => {
-        clearFfmpegProc(tileProc)
-        reject(new Error(`启动 FFmpeg 拼接失败: ${err.message}`))
-      })
-    })
-
-    extractProc.on('error', (err: Error) => {
-      clearFfmpegProc(extractProc)
-      reject(new Error(`启动 FFmpeg 帧提取失败: ${err.message}`))
-    })
+      path.join(framesDir, 'thumb_%04d.jpg')
+    ],
+    emitDone: false
   })
+
+  if (extractResult.cancelled) {
+    cleanupThumbnailDir(opts.outputDir)
+    return { spriteUrl: '', vttUrl: '', count: 0, interval }
+  }
+  if (!extractResult.ok) {
+    cleanupThumbnailDir(opts.outputDir)
+    throw new Error(
+      `缩略图帧提取失败 (code: ${extractResult.exitCode}): ${extractResult.stderr.tail()}`
+    )
+  }
+
+  const frameFiles = fs
+    .readdirSync(framesDir)
+    .filter((f) => f.startsWith('thumb_') && f.endsWith('.jpg'))
+    .sort()
+
+  const count = frameFiles.length
+  if (count === 0) {
+    cleanupThumbnailDir(opts.outputDir)
+    throw new Error('未提取到任何缩略图帧')
+  }
+
+  if (opts.onProgress) {
+    opts.onProgress({ percent: 50, currentFile: 1, totalFiles: 1, speed: '正在拼接', eta: '' })
+  }
+
+  // 第二遍：拼成雪碧图
+  const rows = Math.ceil(count / cols)
+  const inputFiles = frameFiles.map((f) => `file '${path.join(framesDir, f).replace(/\\/g, '/')}'`)
+  fs.writeFileSync(concatFile, inputFiles.join('\n'), 'utf-8')
+
+  const tileResult = await runFfmpeg({
+    args: [
+      '-f', 'concat',
+      '-safe', '0',
+      '-i', concatFile,
+      '-vf', `tile=${cols}x${rows}:padding=0:margin=0`,
+      '-q:v', '3',
+      '-frames:v', '1',
+      '-y',
+      spritePath
+    ],
+    emitDone: false
+  })
+
+  // 无论成败都清掉中间产物（抽出的帧与 concat 列表）
+  fs.rmSync(framesDir, { recursive: true, force: true })
+  fs.rmSync(concatFile, { force: true })
+
+  if (tileResult.cancelled) {
+    cleanupThumbnailDir(opts.outputDir)
+    return { spriteUrl: '', vttUrl: '', count: 0, interval }
+  }
+  if (!tileResult.ok) {
+    throw new Error(`缩略图拼接失败 (code: ${tileResult.exitCode}): ${tileResult.stderr.tail()}`)
+  }
+
+  if (opts.onProgress) {
+    opts.onProgress({ percent: 80, currentFile: 1, totalFiles: 1, speed: '正在生成索引', eta: '' })
+  }
+
+  generateThumbnailVtt(vttPath, spritePath, count, interval, thumbW, thumbH, cols)
+
+  if (opts.onProgress) {
+    opts.onProgress({ percent: 100, currentFile: 1, totalFiles: 1, speed: '完成', eta: '0:00' })
+  }
+
+  const toFileUrl = (p: string): string => {
+    const abs = path.resolve(p)
+    return 'file:///' + abs.replace(/\\/g, '/')
+  }
+
+  return {
+    spriteUrl: toFileUrl(spritePath),
+    vttUrl: toFileUrl(vttPath),
+    count,
+    interval
+  }
 }
 
 // ---- Internal helpers ----

@@ -1,20 +1,13 @@
-import { spawn } from 'child_process'
 import * as path from 'path'
 import * as fs from 'fs'
-import * as os from 'os'
 import type { ProgressCallback } from './ffmpeg-shared'
 import {
-  getFfmpegPath,
   isCancelled,
   resetCancelled,
-  setFfmpegProc,
-  parseProgressLine,
-  timeToSeconds,
   isGpuCodec,
-  isVp9Codec,
-  StderrTail,
-  type VideoMeta
+  isVp9Codec
 } from './ffmpeg-shared'
+import { runFfmpeg } from './ffmpeg-runner'
 
 /**
  * 从 ffmpeg stderr 中提取可行动的错误行（优先编码器/驱动错误，退化时取尾部非进度行）。
@@ -160,72 +153,34 @@ function buildCompressArgs(opts: CompressOptions, gpuMode: GpuPipelineMode = 'so
   return args
 }
 
+/** 单遍压缩的执行结果 */
+interface CompressPassResult {
+  ok: boolean
+  cancelled: boolean
+  stderrText: string
+}
+
 /**
- * 执行单遍压缩，返回是否成功与 stderr 尾部文本（用于失败时提取错误摘要）。
+ * 执行单遍压缩；pass1（分析遍）不上报进度，避免进度条来回跳。
  */
-function runCompressPass(
+async function runCompressPass(
   args: string[],
   opts: CompressOptions,
   passLabel?: string
-): Promise<{ success: boolean; stderrText: string }> {
-  return new Promise((resolve, reject) => {
-    const proc = spawn(getFfmpegPath(), args)
-    setFfmpegProc(proc)
-    // 降低进程优先级，避免重编码占满 CPU/IO 导致系统卡顿
-    if (process.platform === 'win32' && proc.pid) {
-      try { os.setPriority(proc.pid, os.constants.priority.PRIORITY_BELOW_NORMAL) } catch { /* ignore */ }
-    }
-    const stderrTail = new StderrTail()
-    let meta: VideoMeta | null = null
-
-    proc.stderr.on('data', (data: Buffer) => {
-      const chunk = data.toString()
-      stderrTail.push(chunk)
-
-      if (!meta) {
-        const durMatch = chunk.match(/Duration: (\d{2}:\d{2}:\d{2}\.\d{2})/)
-        if (durMatch) {
-          meta = {
-            duration: timeToSeconds(durMatch[1]),
-            width: 0,
-            height: 0,
-            bitrate: 0,
-            codec: '',
-            size: 0
-          }
-        }
-      }
-
-      if (passLabel !== 'pass1') {
-        const parsed = parseProgressLine(chunk)
-        if (parsed && meta && opts.onProgress) {
-          const current = timeToSeconds(parsed.time)
-          const percent = Math.min(Math.round((current / meta.duration) * 100), 99)
-          opts.onProgress({
-            percent,
-            currentFile: 1,
-            totalFiles: 1,
-            speed: parsed.speed,
-            eta: parsed.time
-          })
-        }
-      }
-    })
-
-    proc.on('close', (code: number | null) => {
-      setFfmpegProc(null)
-      if (isCancelled) {
-        resolve({ success: false, stderrText: stderrTail.toString() })
-        return
-      }
-      resolve({ success: code === 0, stderrText: stderrTail.toString() })
-    })
-
-    proc.on('error', (err: Error) => {
-      setFfmpegProc(null)
-      reject(new Error(`启动 FFmpeg 失败 (${getFfmpegPath()}): ${err.message}`))
-    })
+): Promise<CompressPassResult> {
+  const reportProgress = passLabel !== 'pass1'
+  const result = await runFfmpeg({
+    args,
+    lowerPriority: true,
+    reportProgress,
+    emitDone: reportProgress,
+    onProgress: opts.onProgress
   })
+  return {
+    ok: result.ok,
+    cancelled: result.cancelled,
+    stderrText: result.stderr.toString()
+  }
 }
 
 /**
@@ -246,55 +201,57 @@ export function compressVideo(opts: CompressOptions): Promise<boolean> {
     if (useTwoPass) {
       const baseArgs = buildCompressArgs(opts)
       const passLogPrefix = path.join(path.dirname(opts.output), 'ffmpeg2pass')
+      // passlog 是 2-pass 的中间产物，落在用户输出目录：成功、失败、取消（含 pass1 中途取消）都要清
+      const cleanupPassLogs = (): void => {
+        for (const suffix of ['-0.log', '-0.log.mbtree', '-0.log.temp', '-0.log.mbtree.temp']) {
+          try {
+            fs.rmSync(passLogPrefix + suffix, { force: true })
+          } catch {
+            // 清理失败不影响压缩结果
+          }
+        }
+      }
 
-      // Pass 1: analysis
-      const pass1Args = [...baseArgs, '-pass', '1', '-passlogfile', passLogPrefix, '-f', 'null', process.platform === 'win32' ? 'NUL' : '/dev/null']
       try {
+        // Pass 1: 分析遍（不上报进度）
+        const pass1Args = [...baseArgs, '-pass', '1', '-passlogfile', passLogPrefix, '-f', 'null', process.platform === 'win32' ? 'NUL' : '/dev/null']
         const pass1Result = await runCompressPass(pass1Args, opts, 'pass1')
-        if (!pass1Result.success) {
+        if (pass1Result.cancelled) {
+          resolve(false)
+          return
+        }
+        if (!pass1Result.ok) {
           reject(new Error(`FFmpeg 2-pass (pass 1) 失败:\n${extractErrorSummary(pass1Result.stderrText)}`))
           return
         }
-      } catch (e) {
-        reject(e)
-        return
-      }
 
-      if (isCancelled) {
-        resolve(false)
-        return
-      }
-
-      // Pass 2: actual encode
-      const pass2Args = [...baseArgs, '-pass', '2', '-passlogfile', passLogPrefix, opts.output]
-      try {
+        // Pass 2: 实际编码
+        const pass2Args = [...baseArgs, '-pass', '2', '-passlogfile', passLogPrefix, opts.output]
         const pass2Result = await runCompressPass(pass2Args, opts, 'pass2')
-        for (const suffix of ['-0.log', '-0.log.mbtree']) {
-          try { fs.unlinkSync(passLogPrefix + suffix) } catch { /* ok */ }
+        if (pass2Result.cancelled) {
+          resolve(false)
+          return
         }
-
-        if (!pass2Result.success) {
+        if (!pass2Result.ok) {
           reject(new Error(`FFmpeg 2-pass (pass 2) 失败:\n${extractErrorSummary(pass2Result.stderrText)}`))
           return
         }
 
-        if (opts.onProgress) {
-          opts.onProgress({ percent: 100, currentFile: 1, totalFiles: 1, speed: '完成', eta: '0:00' })
-        }
         resolve(true)
       } catch (e) {
         reject(e)
+      } finally {
+        cleanupPassLogs()
       }
     } else {
       // Single-pass (NVENC full-GPU pipeline → software decode → libx264 fallback)
       const doSinglePass = async (codecOpts: CompressOptions, gpuMode: GpuPipelineMode = 'software'): Promise<boolean> => {
         const args = [...buildCompressArgs(codecOpts, gpuMode), codecOpts.output]
         const result = await runCompressPass(args, codecOpts)
-        if (isCancelled) { return false }
-        if (result.success) {
-          if (codecOpts.onProgress) {
-            codecOpts.onProgress({ percent: 100, currentFile: 1, totalFiles: 1, speed: '完成', eta: '0:00' })
-          }
+        if (result.cancelled) {
+          return false
+        }
+        if (result.ok) {
           return true
         }
         throw new Error(`FFmpeg 压缩失败:\n${extractErrorSummary(result.stderrText)}`)

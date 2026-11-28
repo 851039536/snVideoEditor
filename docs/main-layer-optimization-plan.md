@@ -200,7 +200,7 @@ R3 其余规范项（注释 / 日志 / 异常 / 接口 / 文档）
 - **为什么改**：这 11 份副本已经**语义漂移**：`percent` 上限有的 99 有的 100；取消判断有的用 `isCancelled`、有的用 `isCancelled || wasProcCancelled`、有的用 `abortSignal.aborted`；`setFfmpegProc(null)` 与 `clearFfmpegProc(proc)` 混用（见 R3-06）。任何一处进度/取消 bug 都需要改 11 遍，且必然漏改。
 - **风险**：**高**——一次触及 8 个文件、所有操作的错误路径。建议：先抽 `runFfmpeg` 但**只迁移 2 个最简单模块**（convert、color），跑通验证清单 #2/#3 后再迁移其余；每迁一个提交一次。若中途出现"进度卡住/取消不生效"，按模块回滚，不要回滚整批。
 - **验证**：0.5 节 #2~#5 全跑；外加"任务运行中关闭窗口"（`sendProgress` 的 sender 已销毁路径）。
-  > 执行结论：已落地 `ffmpeg-runner.ts` 并迁移 convert / color / speed 三个模块，其余四组留待下一批（详见第三批执行记录）。
+  > 执行结论：已落地 `ffmpeg-runner.ts`，`gif` / `compress` / `thumbnails` / `split` / `merge` 全部迁移完成（第四批）；仅 `chromium-downloader` 的分片下载转码仍保留自有实现（它用 AbortSignal 做逐项取消，随 R2-10 一起迁移）。
 
 ### R2-02 三份 ffprobe 探测合一
 - **位置**：`ffmpeg.ts:156-172`（`probeDuration`）、`277-332`（`getVideoMeta`）、`345-399`（`getAudioMeta`）
@@ -663,3 +663,67 @@ runner 的关键契约：
 ### 6. 下一批
 
 `gif`（`maxPercent: 95` + 30→95 映射）→ `compress`（`reportProgress: false` + 三级回退）→ `thumbnails`（不传 onProgress）→ `split`/`merge`（`totalDuration` + concat 列表改 `try/finally`）。全部迁完后，各模块里 `setFfmpegProc(null)` 的无条件清理应归零，只剩 runner 内的 `clearFfmpegProc`。
+
+---
+
+## 第四批（2026-11-28）：R2-01（二）—— 剩余 5 个模块迁移完成
+
+**范围**：`gif` / `compress` / `thumbnails` / `split` / `merge` 全部切到 `runFfmpeg`；`setFfmpegProc(null)` 的无条件清理归零。
+
+### 1. 改了什么
+
+| 清单 ID | 文件 | 变更摘要 | 行数变化 |
+| --- | --- | --- | :--: |
+| R2-01 | `ffmpeg-gif.ts` | 两遍流程改为顺序 `await`；第二遍进度映射 30%→95%；调色板失败时错误信息补 stderr 摘要 | 229 → 177 |
+| R2-01 | `ffmpeg-compress.ts` | `runCompressPass` 改 runner（`reportProgress` / `emitDone` 绑定同一开关，pass1 静默）；2-pass passlog 清理移入 `finally` | 407 → 364 |
+| R2-01 | `ffmpeg-thumbnails.ts` | 三层嵌套回调（extract → tile → VTT）展平为顺序 `await`；取消/失败统一清理 frames 与 concat | 297 → 230 |
+| R2-01 | `ffmpeg-split-merge.ts` | `split`/`merge` 改 runner；concat 列表清理改 `try/finally` + `rmSync(force)` | 213 → 118 |
+| — | `ffmpeg-runner.ts` | 未再改动（上一批新增，156 行） | 156 |
+
+全仓库现状：`setFfmpegProc(null)`（无条件清理全局进程引用）**0 处**；`new StderrTail()` 只在 runner 内出现；手写进度解析只剩 `chromium-downloader.ts`（下载队列的逐项取消模型，见偏差 3）。
+
+### 2. 为什么
+
+这批的真正收益不是行数，而是**中间产物清理终于有了唯一出口**：GIF 调色板、2-pass passlog、concat 列表、缩略图帧目录，全部改成「成功/失败/取消都走同一段清理代码」。原实现里这四类文件各有各的清理时机，取消路径上一漏就是残留文件落在用户目录。
+
+### 3. 验证（真实 ffmpeg，8 个场景）
+
+| 场景 | 结果 | 进度事件 |
+| --- | --- | --- |
+| `splitVideo` ×2 | ✅ | `[15, 100]` |
+| `mergeVideos`（2 段） | ✅ | `[100]`（合并太快，仅完成事件） |
+| `convertToGif` | ✅ | `[5, 30, 30, 93, 100]` |
+| 压缩单遍 | ✅ | `[93, 100]` |
+| 压缩 2-pass | ✅ | `[93, 100]`（pass1 静默，符合预期） |
+| 截图 | ✅ | `[2, 2, 100]` |
+| 缩略图（sprite + VTT） | ✅ 19KB sprite + 185B VTT，frames 目录已清 | `[50, 80, 100]` |
+| **pass1 阶段取消**（20s 双遍压缩，300ms 时取消） | ✅ `resolved:false`，无 100% 终态 | `[]`（pass1 静默） |
+
+产物清理检查：`_concat_list_*`、`_gif_palette_*`、`frames/`、`frames.txt`、`ffmpeg2pass*` 在**成功与取消两条路径**下均无残留。
+
+静态检查：`npm run typecheck`（web+node）✅、`--noUnusedLocals/--noUnusedParameters` ✅、esbuild 全量 bundle ✅。
+
+### 4. 顺带修掉的一个既有缺陷
+
+**2-pass 压缩在 pass1 阶段被取消时，`ffmpeg2pass-0.log.temp` / `.mbtree.temp` 会残留在用户输出目录**（原代码只在 pass2 之后清理，且只删 `-0.log` 与 `-0.log.mbtree`）。现在清理放进 `finally` 并覆盖 `.temp` 变体，e2e 取消场景验证无残留。
+
+这个缺陷我是在跑 e2e 的产物检查时发现的——单靠类型检查和 happy path 永远看不到。
+
+### 5. 偏差（3 处）
+
+1. `split` / `merge` 进度上限由 100 改为 99：避免「99→100→100」的重复事件；视觉上最后一帧不再提前显示 100%，随后由 runner 的完成事件补齐。
+2. 缩略图在「抽帧失败 / 未抽到帧」时也会清理 frames 目录（原实现直接 reject，留下空目录）——属于顺手修正。
+3. `chromium-downloader.convertLocalM3u8` **未迁移**：它用 `AbortSignal` + `onProcCreated` 给下载队列做逐项暂停/取消，与全局 `isCancelled` 模型不同。要迁移需给 runner 加 signal 支持，放到 R2-10（取消机制统一）一起做更安全。
+
+### 6. 风险与回归点
+
+| 等级 | 项 | 最小验证 |
+| :--: | --- | --- |
+| 中 | GIF 进度映射（30→95） | 实机转一个 10s 视频，进度条应从 5% → 30% → 平滑到 95% → 100%，不倒退 |
+| 中 | 缩略图清理路径 | 播放器中生成缩略图后取消一次，确认 `outputDir/frames` 与 `frames.txt` 不存在 |
+| 低 | split 进度上限 99 | 分割一个长视频，完成时由完成事件补到 100% |
+| 低 | compress 单遍回退链 | 有 NVIDIA 卡的机器跑一次 4K 压缩（full-gpu 分支），无卡机器跑一次（回退 libx264） |
+
+### 7. 下一批建议
+
+转移到主进程「编排层」的三块重复：**R2-13 批量骨架**（6 处 for 循环 + 取消 break + 进度重映射）、**R2-07 `wrapOperation` 泛型**（10 处内联 opts 类型与 `{...opts, onProgress}`）、**R2-09 批量返回值统一**。这三项要一起改 `preload` 契约与渲染端 4 处调用点，建议同批做、分两次提交。
