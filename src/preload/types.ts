@@ -24,12 +24,8 @@ export interface ProgressInfo {
   currentFileName?: string
 }
 
-/** 批量加/解密结果 */
-export interface BatchCryptoResult {
-  success: number
-  failed: { input: string; error: string }[]
-  cancelled: boolean
-}
+/** 批量结果结构统一由 @shared/batch 定义（主进程与渲染端共用） */
+export type { BatchFailure, BatchResult, CompressBatchResult, CompressFallback } from '@shared/batch'
 
 /** 视频元数据（ffprobe 探测结果） */
 export interface VideoMeta {

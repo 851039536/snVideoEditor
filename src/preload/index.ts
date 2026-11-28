@@ -3,7 +3,8 @@ import { contextBridge, ipcRenderer } from 'electron';
 // 共享类型统一从 ./types 取：此前 index.ts 与 index.d.ts 各存一份副本，已实际发生漂移
 import type {
   AudioMeta,
-  BatchCryptoResult,
+  BatchResult,
+  CompressBatchResult,
   FileInfo,
   ProgressInfo,
   QueueStatusDTO,
@@ -12,7 +13,10 @@ import type {
 
 export type {
   AudioMeta,
-  BatchCryptoResult,
+  BatchFailure,
+  BatchResult,
+  CompressBatchResult,
+  CompressFallback,
   FileInfo,
   HistoryEntry,
   ProgressInfo,
@@ -120,12 +124,7 @@ const electronAPI = {
       nvencPreset?: string;
       twoPass?: boolean;
     }[];
-  }): Promise<{
-    success: number;
-    successFiles: string[];
-    failed: { input: string; error: string }[];
-    fallbacks: { input: string; originalCodec: string; fallbackCodec: string }[];
-  }> => ipcRenderer.invoke('video:batchCompress', opts),
+  }): Promise<CompressBatchResult> => ipcRenderer.invoke('video:batchCompress', opts),
 
   // GIF conversion
   convertToGif: (opts: {
@@ -152,7 +151,7 @@ const electronAPI = {
       loop: number;
       speed?: number;
     }[];
-  }): Promise<{ success: number; failed: string[] }> => ipcRenderer.invoke('video:batchConvertToGif', opts),
+  }): Promise<BatchResult> => ipcRenderer.invoke('video:batchConvertToGif', opts),
 
   // 色彩调整
   adjustColor: (opts: {
@@ -173,7 +172,7 @@ const electronAPI = {
       saturation: number;
       temperature: number;
     }[];
-  }): Promise<{ success: number; failed: string[] }> => ipcRenderer.invoke('video:batchAdjustColor', opts),
+  }): Promise<BatchResult> => ipcRenderer.invoke('video:batchAdjustColor', opts),
 
   // 格式转换
   convertFormat: (opts: {
@@ -190,7 +189,7 @@ const electronAPI = {
       targetFormat: string;
       copy: boolean;
     }[];
-  }): Promise<{ success: number; failed: string[] }> => ipcRenderer.invoke('video:batchConvertFormat', opts),
+  }): Promise<BatchResult> => ipcRenderer.invoke('video:batchConvertFormat', opts),
 
   // Crypto
   encryptFile: (opts: { input: string; output: string; password: string }): Promise<boolean> =>
@@ -202,12 +201,12 @@ const electronAPI = {
   batchEncrypt: (opts: {
     files: { input: string; output: string }[];
     password: string;
-  }): Promise<BatchCryptoResult> => ipcRenderer.invoke('crypto:batchEncrypt', opts),
+  }): Promise<BatchResult> => ipcRenderer.invoke('crypto:batchEncrypt', opts),
 
   batchDecrypt: (opts: {
     files: { input: string; output: string }[];
     password: string;
-  }): Promise<BatchCryptoResult> => ipcRenderer.invoke('crypto:batchDecrypt', opts),
+  }): Promise<BatchResult> => ipcRenderer.invoke('crypto:batchDecrypt', opts),
 
   decryptForPlayback: (input: string, password: string, tempDir: string): Promise<string> =>
     ipcRenderer.invoke('video:decryptForPlayback', input, password, tempDir),
@@ -242,7 +241,7 @@ const electronAPI = {
     files: { input: string; output: string }[];
     voice: string;
     rate: number;
-  }): Promise<{ success: number; failed: string[] }> => ipcRenderer.invoke('tts:batchConvert', opts),
+  }): Promise<BatchResult> => ipcRenderer.invoke('tts:batchConvert', opts),
 
   // Progress
   onProgress: (callback: (info: ProgressInfo) => void): void => {

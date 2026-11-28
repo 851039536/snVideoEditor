@@ -268,6 +268,7 @@ R3 其余规范项（注释 / 日志 / 异常 / 接口 / 文档）
 - **为什么改**：现在失败项有的给 `string[]`（丢错误原因，用户只能看到"失败"）、有的给对象数组。UI 无法统一展示失败原因，`batchCompress` 的 `successFiles` 是唯一一个"成功也返回明细"的异类。
 - **风险**：中。`preload/index.d.ts` 与渲染端 4 处调用点需要同步改（GIF / 色彩 / 转换 / TTS 页面的失败提示）。
 - **验证**：每种批量操作制造 1 个成功 + 1 个失败，UI 显示出失败原因。
+  > 执行结论：已完成（第五批）。失败项统一为 `{ input, error }`，渲染端实际只有 TTS 页需要改一行（其余 4 处只读 `.length` / `.input` / `.error`）。
 
 ### R2-10 取消机制四套合一（与 R2-01 分两次做）
 - **位置**：`ffmpeg-shared.ts:150-192`（全局可变布尔 + `currentProc`）、`crypto.ts:53-82`（`activeController`）、`tts.ts:64`（模块级布尔）、`download-queue.ts:59`（逐项 `AbortController`）、`index.ts:672-687`（`if-else` 分发）
@@ -296,6 +297,7 @@ R3 其余规范项（注释 / 日志 / 异常 / 接口 / 文档）
 - **为什么改**：六份结构相同但细节漂移：`convert` / `gif` / `color` 用 `catch {}` 完全吞掉错误只 push input，`compress` / `crypto` 保留 message，`tts` 用 `catch (_e)`。这正是 R2-09 返回结构不统一的根因。
 - **风险**：中。`compress` 有 `onFallback` 钩子、`crypto` 实际共用同一个 `AbortSignal`，抽取时需保留这些差异点作为可选参数。建议在 R2-09 之后做。
 - **验证**：每种批量操作中途取消，`success + failed.length` 与已处理数一致。
+  > 执行结论：已随 R2-09 一并落地 `batch-runner.ts`（第五批），5 个批量任务走 `report` 自动补序号，TTS 走 `emit` 保留按耗时估算的进度。
 
 ### R2-14 解除 `ffmpeg-speed.ts` ↔ `ffmpeg.ts` 循环依赖
 - **位置**：`ffmpeg-speed.ts:19`（`import { splitVideo, mergeVideos } from './ffmpeg'`）+ `ffmpeg.ts:40`（`export { changeSpeed, batchSpeedMerge } from './ffmpeg-speed'`）
@@ -727,3 +729,62 @@ runner 的关键契约：
 ### 7. 下一批建议
 
 转移到主进程「编排层」的三块重复：**R2-13 批量骨架**（6 处 for 循环 + 取消 break + 进度重映射）、**R2-07 `wrapOperation` 泛型**（10 处内联 opts 类型与 `{...opts, onProgress}`）、**R2-09 批量返回值统一**。这三项要一起改 `preload` 契约与渲染端 4 处调用点，建议同批做、分两次提交。
+
+---
+
+## 第五批（2026-11-28）：R2-13 + R2-09 —— 批量骨架与返回值统一
+
+**范围**：新增 `batch-runner.ts` 与共享结果类型，6 个批量函数全部改用它；批量返回值统一为 `BatchResult`；`preload` 契约与渲染端唯一受影响处同步。
+
+### 1. 改了什么
+
+| 清单 ID | 文件 | 变更摘要 |
+| --- | --- | --- |
+| R2-09 | **新增** `src/shared/batch.ts` | 双进程共享 `BatchFailure` / `BatchResult` / `CompressBatchResult` / `CompressFallback` |
+| R2-13 | **新增** `src/main/modules/batch-runner.ts` | `runBatch()`：顺序执行、失败收集（带原因）、取消中断、进度重映射；`report` 自动补序号与文件名，`emit` 原样透传 |
+| R2-13 | `ffmpeg-compress.ts` | 批量压缩改 `runBatch`，保留 `onFallback` 收集与 `successFiles` | 364 → 347 |
+| R2-13 | `ffmpeg-convert.ts` / `ffmpeg-gif.ts` / `ffmpeg-color.ts` | 三处批量循环收敛为一次 `runBatch` 调用 | 117→93 / 177→157 / 153→129 |
+| R2-13 | `tts.ts` | 批量合成改 `runBatch`；模块级取消标志改名 `ttsCancelled` 以区别于 ffmpeg 全局标志；空文本由「静默计入失败」改为抛出明确原因 | 298 → 281 |
+| R2-13 | `crypto.ts` | 批量加解密改 `runBatch`（取消仍用 `AbortController`），删除同构的 `BatchCryptoResult` | 386 → 356 |
+| R2-09 | `preload/index.ts`、`index.d.ts`、`types.ts` | 6 个批量方法返回 `BatchResult` / `CompressBatchResult`；类型统一从 `@shared/batch` 取 | — |
+| R2-09 | `TtsView.vue` | `new Set(result.failed)` → `new Set(result.failed.map(f => f.input))`（唯一受结构变化影响的调用点） | 1 行 |
+
+### 2. 为什么
+
+1. **失败原因丢了**：`batchConvertToGif` / `batchAdjustColor` / `batchConvertFormat` / `batchSynthesize` 的 `catch` 里只 `failed.push(file.input)`，UI 只能显示「N 个文件失败」，用户无从判断是编码器不支持还是文件损坏。统一后每条失败都带 `error`。
+2. **取消语义四种写法**：有的 `break` 后返回，有的靠 `cancelled` 字段，有的靠 `signal.aborted`。现在一律 `BatchResult.cancelled`。
+3. **同一段骨架改了 6 遍**：`for` + 取消 break + 下标重映射 + `catch` 分派。改一处（比如给进度加文件名）要改 6 个文件。
+
+### 3. 验证（真实 ffmpeg + 真实加密，6 个场景）
+
+| 场景 | 结果 |
+| --- | --- |
+| `batchCompress`（有效 + 不存在） | `success:1`、`failed:[{input,error:"输入文件不存在: …"}]`、`cancelled:false`、`successFiles:1`；进度 `currentFile=1/2` 且带文件名，末条 100% |
+| `batchConvertFormat`（mp4→mkv + mp4→mp3） | `success:1`；失败项带真实原因（测试素材无音轨 → `Output file does not contain any stream`） |
+| `batchAdjustColor`（有效 + 不存在） | `success:1`、失败带原因 |
+| `batchConvertToGif` | `success:1`、`failed:[]` |
+| `batchProcessFiles`（加密，有效 + 不存在） | `success:1`、失败带原因；产物 `.enc` 头部偏移 32 = **0x02**（加密契约未变） |
+| 取消（2 个大文件双遍压缩，300ms 取消） | `success:0`、`failed:[]`、**`cancelled:true`**（取消的条目不计入失败） |
+
+产物检查：只有成功文件生成，`ffmpeg2pass*` / `_concat_list_*` / `_gif_palette_*` 无残留。
+静态检查：`npm run typecheck`（web+node）✅、`--noUnusedLocals/--noUnusedParameters` ✅、esbuild 全量 bundle ✅。
+
+### 4. 偏差（4 处）
+
+1. **TTS 不接子任务细粒度进度**：它按「已完成条数 / 耗时」估算速度与 ETA，所以给它 `ctx.emit` 原样透传，其余 5 个用 `ctx.report` 自动补序号。没有为了统一而改掉 TTS 的进度模型。
+2. **`BatchCryptoResult` 直接删除而非保留别名**：它与 `BatchResult` 字段完全同构，且全仓（含渲染端）无其它引用。
+3. **渲染端只改 1 处**：其余 4 个页面只读 `.length` / `.input` / `.error`，结构变化对它们透明。`useCompressBatch.ts` 里还有一个本地 `BatchResult` interface，结构兼容，留到 R2-07 一起收敛。
+4. **失败原因保留完整 stderr（约 500 字符）**：在 UI 里可能偏长，是否截断/折叠留给 R3-06 统一错误展示时决定。
+
+### 5. 风险与回归点
+
+| 等级 | 项 | 最小验证 |
+| :--: | --- | --- |
+| 中 | 批量压缩的 `fallbacks` 与 `successFiles` 收集顺序 | 有 N 卡机器跑一次会触发回退的批量压缩，确认 `fallbacks` 非空且与失败项不混 |
+| 中 | TTS 批量失败提示 | 批量合成 2 个文件（含一个空 txt），确认列表状态与失败数正确 |
+| 低 | 进度事件新增 `currentFileName` | GIF / 色彩 / 转换页的进度面板若显示文件名，属预期增强 |
+| 低 | 加密批量取消 | 加密大批量时点取消，确认 `cancelled:true` 且无 `.part` 残留 |
+
+### 6. 下一批
+
+**R2-07（wrapOperation 泛型 + 10 处 `{...opts, onProgress}`）**，它与本批同属编排层、改动面集中在 `main/index.ts`。之后的 **R2-08（进度契约统一）** 会动 `eta` 语义与 8 处渲染读点，建议单独一批并分两步走（先加新字段双写，再切读）。

@@ -1,13 +1,10 @@
 import * as path from 'path'
 import * as fs from 'fs'
 import type { ProgressCallback } from './ffmpeg-shared'
-import {
-  isCancelled,
-  resetCancelled,
-  isGpuCodec,
-  isVp9Codec
-} from './ffmpeg-shared'
+import { resetCancelled, isGpuCodec, isVp9Codec } from './ffmpeg-shared'
 import { runFfmpeg } from './ffmpeg-runner'
+import { runBatch } from './batch-runner'
+import type { CompressBatchResult, CompressFallback } from '@shared/batch'
 
 /**
  * 从 ffmpeg stderr 中提取可行动的错误行（优先编码器/驱动错误，退化时取尾部非进度行）。
@@ -320,45 +317,31 @@ export function compressVideo(opts: CompressOptions): Promise<boolean> {
 }
 
 /**
- * Batch compress multiple video files
+ * 批量压缩多个视频文件
  */
-export async function batchCompress(opts: BatchCompressOptions): Promise<{ success: number; successFiles: string[]; failed: { input: string; error: string }[]; fallbacks: { input: string; originalCodec: string; fallbackCodec: string }[] }> {
-  let success = 0
-  const successFiles: string[] = []
-  const failed: { input: string; error: string }[] = []
-  const fallbacks: { input: string; originalCodec: string; fallbackCodec: string }[] = []
-
+export async function batchCompress(opts: BatchCompressOptions): Promise<CompressBatchResult> {
   resetCancelled()
 
-  for (let i = 0; i < opts.files.length; i++) {
-    if (isCancelled) { break }
-    const file = opts.files[i]
-    try {
-      const result = await compressVideo({
+  const successFiles: string[] = []
+  const fallbacks: CompressFallback[] = []
+
+  const result = await runBatch({
+    items: opts.files,
+    onProgress: opts.onProgress,
+    run: async (file, { report }) => {
+      const ok = await compressVideo({
         ...file,
-        onProgress: (data) => {
-          if (opts.onProgress) {
-            opts.onProgress({
-              ...data,
-              currentFile: i + 1,
-              totalFiles: opts.files.length,
-              currentFileName: path.basename(file.input)
-            })
-          }
-        },
+        onProgress: report,
         onFallback: (original, fallback) => {
           fallbacks.push({ input: file.input, originalCodec: original, fallbackCodec: fallback })
         }
       })
-      if (!result) { break }
-      success++
-      successFiles.push(file.output)
-    } catch (e) {
-      if (isCancelled) { break }
-      const msg = e instanceof Error ? e.message : String(e)
-      failed.push({ input: file.input, error: msg })
+      if (ok) {
+        successFiles.push(file.output)
+      }
+      return ok
     }
-  }
+  })
 
-  return { success, successFiles, failed, fallbacks }
+  return { ...result, successFiles, fallbacks }
 }

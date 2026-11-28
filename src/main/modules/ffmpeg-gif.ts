@@ -2,8 +2,10 @@
 import * as path from 'path'
 import * as fs from 'fs'
 import type { ProgressCallback } from './ffmpeg-shared'
-import { isCancelled, resetCancelled } from './ffmpeg-shared'
+import { resetCancelled } from './ffmpeg-shared'
 import { runFfmpeg } from './ffmpeg-runner'
+import { runBatch } from './batch-runner'
+import type { BatchResult } from '@shared/batch'
 
 export interface GifOptions {
   input: string
@@ -142,36 +144,14 @@ export async function convertToGif(opts: GifOptions): Promise<boolean> {
 }
 
 /**
- * Batch convert video files to GIF
+ * 批量视频转 GIF
  */
-export async function batchConvertToGif(opts: BatchGifOptions): Promise<{ success: number; failed: string[] }> {
-  let success = 0
-  const failed: string[] = []
-
+export async function batchConvertToGif(opts: BatchGifOptions): Promise<BatchResult> {
   resetCancelled()
 
-  for (let i = 0; i < opts.files.length; i++) {
-    if (isCancelled) { break }
-    const file = opts.files[i]
-    try {
-      await convertToGif({
-        ...file,
-        onProgress: (data) => {
-          if (opts.onProgress) {
-            opts.onProgress({
-              ...data,
-              currentFile: i + 1,
-              totalFiles: opts.files.length
-            })
-          }
-        }
-      })
-      success++
-    } catch (e) {
-      if (isCancelled) { break }
-      failed.push(file.input)
-    }
-  }
-
-  return { success, failed }
+  return runBatch({
+    items: opts.files,
+    onProgress: opts.onProgress,
+    run: (file, { report }) => convertToGif({ ...file, onProgress: report })
+  })
 }

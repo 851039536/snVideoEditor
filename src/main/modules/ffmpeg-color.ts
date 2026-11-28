@@ -1,9 +1,11 @@
 // 视频色彩调整 ffmpeg 滤镜处理
 import * as fs from 'fs'
 import type { ProgressCallback } from './ffmpeg-shared'
-import { isCancelled, resetCancelled } from './ffmpeg-shared'
+import { resetCancelled } from './ffmpeg-shared'
 import { runFfmpeg } from './ffmpeg-runner'
+import { runBatch } from './batch-runner'
 import { clamp } from '@shared/math'
+import type { BatchResult } from '@shared/batch'
 
 export interface ColorAdjustOptions {
   input: string
@@ -116,38 +118,12 @@ export async function adjustColor(opts: ColorAdjustOptions): Promise<boolean> {
 /**
  * 批量色彩调整
  */
-export async function batchAdjustColor(opts: BatchColorAdjustOptions): Promise<{ success: number; failed: string[] }> {
-  let success = 0
-  const failed: string[] = []
-
+export async function batchAdjustColor(opts: BatchColorAdjustOptions): Promise<BatchResult> {
   resetCancelled()
 
-  for (let i = 0; i < opts.files.length; i++) {
-    if (isCancelled) {
-      break
-    }
-    const file = opts.files[i]
-    try {
-      await adjustColor({
-        ...file,
-        onProgress: (data) => {
-          if (opts.onProgress) {
-            opts.onProgress({
-              ...data,
-              currentFile: i + 1,
-              totalFiles: opts.files.length
-            })
-          }
-        }
-      })
-      success++
-    } catch {
-      if (isCancelled) {
-        break
-      }
-      failed.push(file.input)
-    }
-  }
-
-  return { success, failed }
+  return runBatch({
+    items: opts.files,
+    onProgress: opts.onProgress,
+    run: (file, { report }) => adjustColor({ ...file, onProgress: report })
+  })
 }

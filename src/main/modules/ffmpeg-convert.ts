@@ -1,9 +1,11 @@
 // 格式转换 ffmpeg 处理（视频容器互转 + 音频格式互转）
 import * as fs from 'fs'
 import type { ProgressCallback } from './ffmpeg-shared'
-import { isCancelled, resetCancelled } from './ffmpeg-shared'
+import { resetCancelled } from './ffmpeg-shared'
 import { runFfmpeg } from './ffmpeg-runner'
+import { runBatch } from './batch-runner'
 import { AUDIO_EXTENSIONS } from '@shared/mediaExt'
+import type { BatchResult } from '@shared/batch'
 
 export interface ConvertOptions {
   input: string
@@ -80,38 +82,12 @@ export async function convertFormat(opts: ConvertOptions): Promise<boolean> {
 /**
  * 批量格式转换
  */
-export async function batchConvertFormat(opts: BatchConvertOptions): Promise<{ success: number; failed: string[] }> {
-  let success = 0
-  const failed: string[] = []
-
+export async function batchConvertFormat(opts: BatchConvertOptions): Promise<BatchResult> {
   resetCancelled()
 
-  for (let i = 0; i < opts.files.length; i++) {
-    if (isCancelled) {
-      break
-    }
-    const file = opts.files[i]
-    try {
-      await convertFormat({
-        ...file,
-        onProgress: (data) => {
-          if (opts.onProgress) {
-            opts.onProgress({
-              ...data,
-              currentFile: i + 1,
-              totalFiles: opts.files.length
-            })
-          }
-        }
-      })
-      success++
-    } catch {
-      if (isCancelled) {
-        break
-      }
-      failed.push(file.input)
-    }
-  }
-
-  return { success, failed }
+  return runBatch({
+    items: opts.files,
+    onProgress: opts.onProgress,
+    run: (file, { report }) => convertFormat({ ...file, onProgress: report })
+  })
 }

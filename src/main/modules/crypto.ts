@@ -5,6 +5,8 @@ import * as fs from 'fs'
 import * as path from 'path'
 import { pipeline } from 'stream/promises'
 import { formatSpeed } from '@shared/format'
+import { runBatch } from './batch-runner'
+import type { BatchResult } from '@shared/batch'
 
 export interface CryptoProgressCallback {
   (data: {
@@ -30,12 +32,6 @@ export interface BatchCryptoOptions {
   files: { input: string; output: string }[]
   password: string
   onProgress?: CryptoProgressCallback
-}
-
-export interface BatchCryptoResult {
-  success: number
-  failed: { input: string; error: string }[]
-  cancelled: boolean
 }
 
 const ALGORITHM = 'aes-256-ctr'
@@ -332,52 +328,26 @@ export function decryptFile(opts: CryptoOptions): Promise<boolean> {
 export async function batchProcessFiles(
   isEncrypt: boolean,
   opts: BatchCryptoOptions
-): Promise<BatchCryptoResult> {
+): Promise<BatchResult> {
   const processFn = isEncrypt ? encryptFile : decryptFile
   const controller = new AbortController()
   const previousController = activeController
   activeController = controller
 
-  let success = 0
-  const failed: { input: string; error: string }[] = []
-
   try {
-    for (let i = 0; i < opts.files.length; i++) {
-      if (controller.signal.aborted) {
-        break
-      }
-      const file = opts.files[i]
-      try {
-        const ok = await processFn({
+    return await runBatch({
+      items: opts.files,
+      isCancelled: () => controller.signal.aborted,
+      onProgress: opts.onProgress,
+      run: (file, { report }) =>
+        processFn({
           input: file.input,
           output: file.output,
           password: opts.password,
           signal: controller.signal,
-          onProgress: (data) => {
-            opts.onProgress?.({
-              ...data,
-              currentFile: i + 1,
-              totalFiles: opts.files.length,
-              currentFileName: path.basename(file.input)
-            })
-          }
+          onProgress: report
         })
-        if (!ok) {
-          break
-        }
-        success++
-      } catch (e) {
-        if (controller.signal.aborted) {
-          break
-        }
-        failed.push({
-          input: file.input,
-          error: e instanceof Error ? e.message : String(e)
-        })
-      }
-    }
-
-    return { success, failed, cancelled: controller.signal.aborted }
+    })
   } finally {
     if (activeController === controller) {
       activeController = previousController

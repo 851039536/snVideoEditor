@@ -252,7 +252,7 @@ async function startConvert(): Promise<void> {
       rate: rate.value
     })
 
-    const failedSet = new Set(result.failed)
+    const failedSet = new Set(result.failed.map((f) => f.input))
     pendingFiles.forEach((f) => {
       f.status = failedSet.has(f.path) ? 'error' : 'done'
     })

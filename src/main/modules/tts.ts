@@ -3,6 +3,8 @@ import * as fs from 'fs'
 import * as path from 'path'
 import { app } from 'electron'
 import { Communicate } from 'edge-tts-universal'
+import { runBatch } from './batch-runner'
+import type { BatchResult } from '@shared/batch'
 
 export interface TtsVoicePreset {
   id: string
@@ -61,7 +63,7 @@ export const TTS_VOICE_PRESETS: TtsVoicePreset[] = [
 ]
 
 /** 模块级取消标志 */
-let isCancelled = false
+let ttsCancelled = false
 
 /** 将数字语速（-50~+50）转为 edge-tts rate 字符串 */
 function formatRate(rate: number): string {
@@ -137,7 +139,7 @@ async function synthesizeToFile(text: string, voice: string, rate: number, outpu
 
       const chunks: Buffer[] = []
       for await (const chunk of communicate.stream()) {
-        if (isCancelled) {
+        if (ttsCancelled) {
           return false
         }
         if (chunk.type === 'audio' && chunk.data) {
@@ -174,63 +176,44 @@ async function synthesizeToFile(text: string, voice: string, rate: number, outpu
 /**
  * 批量合成文本文件为 MP3
  */
-export async function batchSynthesize(opts: BatchTtsOptions): Promise<{ success: number; failed: string[] }> {
-  isCancelled = false
-  const { files, voice, rate, onProgress } = opts
-  const total = files.length
-  let success = 0
-  const failed: string[] = []
+export async function batchSynthesize(opts: BatchTtsOptions): Promise<BatchResult> {
+  ttsCancelled = false
+  const total = opts.files.length
   const startTime = Date.now()
 
-  for (let i = 0; i < total; i++) {
-    if (isCancelled) {
-      break
-    }
-
-    const { input, output } = files[i]
-    const fileName = path.basename(input)
-
-    if (onProgress) {
+  const result = await runBatch({
+    items: opts.files,
+    isCancelled: () => ttsCancelled,
+    onProgress: opts.onProgress,
+    run: async (file, { index, emit }) => {
+      // TTS 的进度按「已完成条数 / 耗时」估算，不使用子任务的细粒度进度
       const elapsed = (Date.now() - startTime) / 1000
-      const speed = i > 0 ? `${(i / elapsed).toFixed(1)} 文件/秒` : ''
-      const eta = i > 0 ? `${Math.round((elapsed / i) * (total - i))}s` : ''
-      onProgress({
-        percent: Math.round((i / total) * 100),
-        currentFile: i + 1,
+      emit({
+        percent: Math.round((index / total) * 100),
+        currentFile: index + 1,
         totalFiles: total,
-        speed,
-        eta,
-        currentFileName: fileName
+        speed: index > 0 ? `${(index / elapsed).toFixed(1)} 文件/秒` : '',
+        eta: index > 0 ? `${Math.round((elapsed / index) * (total - index))}s` : '',
+        currentFileName: path.basename(file.input)
       })
-    }
 
-    try {
-      let text = fs.readFileSync(input, 'utf-8')
+      let text = fs.readFileSync(file.input, 'utf-8')
       // 仅 Markdown 需要清洗格式标记，纯文本保持原文
-      const ext = path.extname(input).slice(1).toLowerCase()
+      const ext = path.extname(file.input).slice(1).toLowerCase()
       if (MARKDOWN_EXTENSIONS.includes(ext)) {
         text = cleanMarkdown(text)
       }
-
       if (!text.trim()) {
-        failed.push(input)
-        continue
+        throw new Error('文本内容为空，无可合成内容')
       }
 
-      const ok = await synthesizeToFile(text, voice, rate, output)
-      if (ok) {
-        success++
-      } else {
-        failed.push(input)
-      }
-    } catch (_e) {
-      failed.push(input)
+      return synthesizeToFile(text, opts.voice, opts.rate, file.output)
     }
-  }
+  })
 
-  // 最终进度
-  if (onProgress && !isCancelled) {
-    onProgress({
+  // 全部完成时补一条终态进度（取消后不再补，避免显示 100%）
+  if (!result.cancelled) {
+    opts.onProgress?.({
       percent: 100,
       currentFile: total,
       totalFiles: total,
@@ -240,7 +223,7 @@ export async function batchSynthesize(opts: BatchTtsOptions): Promise<{ success:
     })
   }
 
-  return { success, failed }
+  return result
 }
 
 /**
@@ -294,5 +277,5 @@ export function getTtsVoices(): TtsVoicePreset[] {
  * 取消 TTS 操作
  */
 export function cancelTts(): void {
-  isCancelled = true
+  ttsCancelled = true
 }

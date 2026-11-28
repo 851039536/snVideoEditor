@@ -2,7 +2,8 @@
 
 import type {
   AudioMeta,
-  BatchCryptoResult,
+  BatchResult,
+  CompressBatchResult,
   FileInfo,
   HistoryEntry,
   ProgressInfo,
@@ -13,7 +14,10 @@ import type {
 
 export type {
   AudioMeta,
-  BatchCryptoResult,
+  BatchFailure,
+  BatchResult,
+  CompressBatchResult,
+  CompressFallback,
   FileInfo,
   HistoryEntry,
   ProgressInfo,
@@ -102,12 +106,7 @@ export interface ElectronAPI {
       nvencPreset?: string;
       twoPass?: boolean;
     }[];
-  }) => Promise<{
-    success: number;
-    successFiles: string[];
-    failed: { input: string; error: string }[];
-    fallbacks: { input: string; originalCodec: string; fallbackCodec: string }[];
-  }>;
+  }) => Promise<CompressBatchResult>;
 
   // GIF conversion
   convertToGif: (opts: {
@@ -134,7 +133,7 @@ export interface ElectronAPI {
       loop: number;
       speed?: number;
     }[];
-  }) => Promise<{ success: number; failed: string[] }>;
+  }) => Promise<BatchResult>;
 
   // 色彩调整
   adjustColor: (opts: {
@@ -155,7 +154,7 @@ export interface ElectronAPI {
       saturation: number;
       temperature: number;
     }[];
-  }) => Promise<{ success: number; failed: string[] }>;
+  }) => Promise<BatchResult>;
 
   // 格式转换
   convertFormat: (opts: {
@@ -172,7 +171,7 @@ export interface ElectronAPI {
       targetFormat: string;
       copy: boolean;
     }[];
-  }) => Promise<{ success: number; failed: string[] }>;
+  }) => Promise<BatchResult>;
 
   // Crypto
   encryptFile: (opts: { input: string; output: string; password: string }) => Promise<boolean>;
@@ -182,12 +181,12 @@ export interface ElectronAPI {
   batchEncrypt: (opts: {
     files: { input: string; output: string }[];
     password: string;
-  }) => Promise<BatchCryptoResult>;
+  }) => Promise<BatchResult>;
 
   batchDecrypt: (opts: {
     files: { input: string; output: string }[];
     password: string;
-  }) => Promise<BatchCryptoResult>;
+  }) => Promise<BatchResult>;
 
   decryptForPlayback: (input: string, password: string, tempDir: string) => Promise<string>;
 
@@ -213,7 +212,7 @@ export interface ElectronAPI {
     files: { input: string; output: string }[];
     voice: string;
     rate: number;
-  }) => Promise<{ success: number; failed: string[] }>;
+  }) => Promise<BatchResult>;
 
   // Progress
   onProgress: (callback: (info: ProgressInfo) => void) => void;
