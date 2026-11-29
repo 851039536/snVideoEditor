@@ -8,6 +8,7 @@ import { ensureDir } from './fs-utils'
 import { createLogger } from './logger'
 import { AppError, toMessage } from './errors'
 import type { BatchResult } from '@shared/batch'
+import type { TtsVoicePreset } from '@shared/models'
 
 const logger = createLogger('tts')
 
@@ -19,12 +20,8 @@ function isNoAudioError(e: unknown): boolean {
   return toMessage(e).includes('No audio was received')
 }
 
-export interface TtsVoicePreset {
-  id: string
-  label: string
-  gender: string
-  style: string
-}
+/** TTS 语音预设（单一来源：@shared/models） */
+export type { TtsVoicePreset } from '@shared/models'
 
 export interface TtsProgressData {
   percent: number

@@ -4,6 +4,7 @@ import { URL } from 'url'
 import { downloadViaChromium } from './chromium-downloader'
 import { DEFAULT_UA } from './download-shared'
 import { createLogger } from './logger'
+import type { M3u8Variant } from '@shared/models'
 
 const logger = createLogger('download')
 
@@ -68,13 +69,8 @@ export async function downloadM3u8(opts: DownloadOptions): Promise<boolean> {
 
 // ─── M3U8 Variant Parsing ──────────────────────────────────────────────────
 
-export interface M3u8Variant {
-  url: string
-  resolution: string // e.g. "854x480"
-  height: number // e.g. 480
-  label: string // e.g. "480p (854x480)"
-  bandwidth?: number
-}
+/** m3u8 清晰度变体（单一来源：@shared/models） */
+export type { M3u8Variant } from '@shared/models'
 
 /**
  * Fetch and parse a master m3u8 playlist to extract available quality variants.

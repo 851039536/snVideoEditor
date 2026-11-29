@@ -416,6 +416,7 @@ R3 其余规范项（注释 / 日志 / 异常 / 接口 / 文档）
 - **为什么改**：已实际漂移——`QueueItemDTO` 缺 `pausedAtPercent` / `cachedDurationSec`（渲染端用不到，但 `QueueStatusDTO` 声明 `items: QueueItemDTO[]` 而主进程 `getStatus()` 返回的是**剔除 headers 的 QueueItem**，即返回值与声明的类型并不一致）；`HistoryEntry` 在 `index.d.ts` 存在、`index.ts` 不存在。
 - **风险**：中。`tsconfig.web.json` 会把 preload 纳入检查，所以补齐 DTO 后渲染端若有"依赖了不存在的字段"会立刻报错——这是好事，但会一次性暴露若干处。
 - **验证**：`npm run typecheck` 通过；队列面板所有状态字段显示正常。
+  > 执行结论：已落地（第十四批）。`VideoMeta` / `AudioMeta` / `FileInfo` / `HistoryEntry` / `TtsVoicePreset` / `M3u8Variant` / `QueueItemDTO` / `QueueStatusDTO` 统一到 `src/shared/models.ts`，主进程模块改为 re-export；`QueueItemDTO` 补齐 `pausedAtPercent` / `cachedDurationSec`，主进程 `QueueItem` 改为继承该 DTO，`getStatus()` 返回类型即 `QueueStatusDTO`。opts 类型的第二份副本仍在（见偏差 2）。
 
 ### R3-09 安全配置显式化
 - **位置**：`src/main/index.ts:78`（`webSecurity: false`）、`src/main/modules/page-fetcher.ts:55-67`（返回**整个 session** 的 cookies，含与目标站点无关的域）
@@ -456,6 +457,7 @@ R3 其余规范项（注释 / 日志 / 异常 / 接口 / 文档）
 - **为什么改**：现在 `electronAPI` 与 `ElectronAPI` 之间**没有任何类型关联**：接口里声明了 90 个方法，实现里少写一个、多写一个、签名不一致，TS 都不会报错；渲染端按接口调用则在运行时 `undefined`。加上类型标注后，这类漂移会在编译期暴露（也是 R1-01 删重复类型后的必要配套）。
 - **风险**：低，但大概率会**立刻暴露若干处签名不一致**（尤其是 R2-07/R2-09 涉及的批量返回类型）。这正是价值所在，但需预留修复时间。
 - **验证**：`npm run typecheck` 通过后，删掉实现里任意一个方法应报错。
+  > 执行结论：已落地（第十四批）。`ElectronAPI` 移入 `preload/types.ts`，实现改为 `const electronAPI: ElectronAPI = {…}`；实测把 `confirmDialog` 改名后 typecheck 报 `TS2561 … Did you mean to write 'confirmDialog'?`，证明绑定真的生效（实现与接口此前并无漂移，属"运气"而非机制保证）。
 
 ---
 
@@ -1256,3 +1258,55 @@ R2 结构项还剩：**R2-05**（ffmpeg/ffprobe 解析合一，需四种启动�
 ### 6. 下一批
 
 R2 结构项：**R2-05**（二进制解析合一，四种启动环境）、**R2-04**（六个文件选择器）、**R2-15 / R2-17 / R2-10**（NVENC 策略表 / 下载并发 / 取消合一）。规范项：**R3-13**（`ElectronAPI` 编译期绑定，代价低收益高，会一次性暴露 preload 与实现的签名漂移）、**R3-03**（英文注释约 45 处）、**R3-08**（类型单源）、**R3-11**（`docs/main-process-contracts.md`）。建议下一批做 **R3-13 + R3-08**：两者都只动类型，且互相依赖（先把 `ElectronAPI` 绑到实现上，再收敛 DTO 才不会被误报掩盖）。
+
+---
+
+## 第十四批（2026-11-29）：R3-13 + R3-08 —— 契约编译期绑定与类型单源
+
+**范围**：把 `ElectronAPI` 绑到实现上；把 8 个跨进程数据模型收敛到 `src/shared/models.ts`。纯类型改动，无运行时行为变化。
+
+### 1. 改了什么
+
+| 清单 ID | 文件 | 变更摘要 | 行数 |
+| --- | --- | --- | :--: |
+| R3-13 | `preload/types.ts` | 收编 `ElectronAPI`（80 个方法）；新增 `WebPagePathEntry`；保留 `QueueStatusType` 别名 | 111 → 343 |
+| R3-13 | `preload/index.d.ts` | 314 → 29 行：只做 `export type` 转发 + `declare global Window.electronAPI` | 314 → 29 |
+| R3-13 | `preload/index.ts` | `const electronAPI: ElectronAPI = {…}`；4 处内联返回类型改用契约类型（TTS 音色 / m3u8 变体 / 下载历史 / 网页路径） | 423 → 407 |
+| R3-08 | **新增** `shared/models.ts` | `VideoMeta` / `AudioMeta` / `FileInfo` / `HistoryEntry` / `TtsVoicePreset` / `M3u8Variant` / `QueueItemStatus` / `QueueItemDTO` / `QueueStatusDTO` | 新增 100 |
+| R3-08 | `ffmpeg-shared.ts`、`ffmpeg-probe.ts`、`download-history.ts`、`download.ts`、`tts.ts`、`file.ts` | 各自的同名 interface 改为 `export type { … } from '@shared/models'`（导入名与用法不变） | — |
+| R3-08 | `download-queue.ts` | `QueueItem extends QueueItemDTO`（只多 `headers`）；`QueueStatus = QueueStatusDTO`；两个本地接口合计 ~24 行删除 | — |
+| R3-08 | `preload/types.ts` | 删除 4 份重复 interface，改为从 `@shared/models` re-export；`QueueItemDTO` 补齐 `pausedAtPercent` / `cachedDurationSec`（此前已实际漂移） | — |
+
+### 2. 为什么
+
+1. **"接口 90 个方法、实现 80 个"此前没有任何编译期关系**：`electronAPI` 是纯对象字面量，少写一个方法 TS 不会报错，渲染端按接口调用才在运行时拿到 `undefined`。现在加一个标注就够——实测把 `confirmDialog` 改名立刻报 `TS2561`（带 "Did you mean" 建议）。本批想暴露的"签名漂移"实际为 0，说明前几批（R1-01 / R2-07 / R2-09）是两边同步改的；但此前那是**人肉保证**，现在是机制保证。
+2. **同一形状最多存在三份**：`VideoMeta` 曾在 `ffmpeg-shared` / `preload/index.ts` / `preload/index.d.ts` 各一份；`HistoryEntry` 在 `index.d.ts` 有、`index.ts` 没有。收敛到 `@shared/models` 后，"改字段要改几处"从 3 变成 1。
+3. **`QueueItemDTO` 少两个字段是既成事实的漂移**：主进程 `getStatus()` 返回的条目带 `pausedAtPercent` / `cachedDurationSec`，DTO 却没有——渲染端一旦用上就是 `unknown`。补齐后主进程 `QueueItem` 直接继承 DTO，`getStatus()` 的签名即 `QueueStatusDTO`，两端由编译器对齐。
+
+### 3. 验证
+
+| 检查项 | 结果 |
+| --- | --- |
+| `npm run typecheck`（web + node） | ✅ 0 error |
+| **正向绑定验证**：临时把实现里的 `confirmDialog` 改名 | ✅ 立即报 `TS2561: 'confirmDialogTEMP' does not exist in type 'ElectronAPI'. Did you mean to write 'confirmDialog'?`，还原后通过 |
+| **preload 运行期暴露**（stub contextBridge 打包实跑） | ✅ `exposeInMainWorld('electronAPI', …)` 成功，82 个 key 全为函数、无缺失 |
+| 模块解析（esbuild 全量 bundle 主进程） | ✅ 成功 |
+| 渲染端读点 | ✅ 未改动；`import type … from 'preload/index'` 经 `index.d.ts` → `types.ts` 转发仍可用 |
+
+### 4. 偏差（3 处）
+
+1. **`ElectronAPI` 放在 `types.ts` 而不是新建 `api.ts`**：它与 DTO 强相关（方法签名直接引用 DTO），分开反而要多一次跳转；`types.ts` 343 行仍在"可接受"区间。
+2. **IPC opts 类型仍是两份**（模块里的 `*Options` + preload 方法参数）：preload 属于 `tsconfig.web` 工程，import 主进程模块会把 `src/main` 拉进 web 工程的 include，触发 composite 的 TS6307。要彻底合一需要把 opts 形状也搬进 `@shared`（等于手写一份契约层），本批不做——好在 `ipc/*.ts` 已用 `Pick<XOptions, …>` 锁定"允许哪些字段"，真正的三份副本降为两份。
+3. **网页路径条目只做了 preload 侧类型**：主进程 `web-paths.ts` 的 `WebPageEntry` 未改为引用 `WebPagePathEntry`（两者同形），因为主进程还带 `status` 之外的归一化逻辑；留待 R3-11 写契约文档时一并对齐。
+
+### 5. 风险与回归点
+
+| 等级 | 项 | 最小验证 |
+| :--: | --- | --- |
+| 中 | preload 契约收窄可能暴露渲染端旧用法 | `npm run typecheck:web` 已覆盖全部渲染端读点，0 error |
+| 低 | 队列 DTO 新增两个可选字段 | 下载页状态显示正常；暂停/恢复一次，`pausedAtPercent` 参与续传定位 |
+| 低 | 类型 re-export 链（main → shared、preload → shared） | 各页面主要操作点一次；`npm run dev` 启动无模块解析错误 |
+
+### 6. 下一批
+
+剩余项按风险从低到高：**R3-03**（英文注释约 45 处，纯注释但涉及 9 个文件，建议单独一次提交避免掩盖逻辑改动）、**R3-11**（`docs/main-process-contracts.md`：锁/取消/进度/IPC 命名四处约定）、**R2-05**（二进制解析合一，需四种启动环境）、**R2-04**（六个文件选择器）。高风险三件套 **R2-15 / R2-17 / R2-10** 仍建议各自单独一批，其中 R2-10（取消机制合一）依赖前两者先收敛。

@@ -5,10 +5,15 @@ import type {
   AudioMeta,
   BatchResult,
   CompressBatchResult,
+  ElectronAPI,
   FileInfo,
+  HistoryEntry,
+  M3u8Variant,
   ProgressInfo,
   QueueStatusDTO,
-  VideoMeta
+  TtsVoicePreset,
+  VideoMeta,
+  WebPagePathEntry
 } from './types';
 
 export type {
@@ -27,7 +32,8 @@ export type {
   VideoMeta
 } from './types';
 
-const electronAPI = {
+// 编译期绑定：实现缺少或多出方法、签名不一致都会在 typecheck 报错
+const electronAPI: ElectronAPI = {
   // App info
   getTempDir: (): Promise<string> => ipcRenderer.invoke('app:getTempDir'),
 
@@ -231,8 +237,7 @@ const electronAPI = {
 
   scanTextFiles: (dirPath: string): Promise<string[]> => ipcRenderer.invoke('file:scanTextFiles', dirPath),
 
-  ttsGetVoices: (): Promise<{ id: string; label: string; gender: string; style: string }[]> =>
-    ipcRenderer.invoke('tts:getVoices'),
+  ttsGetVoices: (): Promise<TtsVoicePreset[]> => ipcRenderer.invoke('tts:getVoices'),
 
   ttsPreview: (opts: { text: string; voice: string; rate: number }): Promise<string> =>
     ipcRenderer.invoke('tts:preview', opts),
@@ -308,8 +313,7 @@ const electronAPI = {
   fetchM3u8Variants: (
     m3u8Url: string,
     headers?: Record<string, string>
-  ): Promise<{ url: string; resolution: string; height: number; label: string; bandwidth?: number }[]> =>
-    ipcRenderer.invoke('video:fetchM3u8Variants', m3u8Url, headers),
+  ): Promise<M3u8Variant[]> => ipcRenderer.invoke('video:fetchM3u8Variants', m3u8Url, headers),
 
   // Download queue
   enqueueDownload: (opts: {
@@ -361,39 +365,21 @@ const electronAPI = {
   },
 
   // Download history
-  checkDownloadDuplicate: (
-    fileName: string
-  ): Promise<{
-    fileName: string;
-    url: string;
-    output: string;
-    completedAt: number;
-    fileSize?: number;
-  } | null> => ipcRenderer.invoke('download:checkDuplicate', fileName),
+  checkDownloadDuplicate: (fileName: string): Promise<HistoryEntry | null> =>
+    ipcRenderer.invoke('download:checkDuplicate', fileName),
 
   getDownloadHistoryPath: (): Promise<string> => ipcRenderer.invoke('download:getHistoryPath'),
 
-  getDownloadHistory: (): Promise<
-    {
-      fileName: string;
-      url: string;
-      output: string;
-      completedAt: number;
-      fileSize?: number;
-    }[]
-  > => ipcRenderer.invoke('download:getHistory'),
+  getDownloadHistory: (): Promise<HistoryEntry[]> => ipcRenderer.invoke('download:getHistory'),
 
   clearDownloadHistory: (): Promise<void> => ipcRenderer.invoke('download:clearHistory'),
 
   // 网页路径持久化（userData/web-page-paths.json）
-  getWebPagePaths: (): Promise<{
-    entries: { id: string; url: string; createdAt: number; status: 'pending' | 'downloaded' }[];
-    error?: string;
-  }> => ipcRenderer.invoke('webpaths:getAll'),
+  getWebPagePaths: (): Promise<{ entries: WebPagePathEntry[]; error?: string }> =>
+    ipcRenderer.invoke('webpaths:getAll'),
 
-  saveWebPagePaths: (
-    entries: { id: string; url: string; createdAt: number; status: 'pending' | 'downloaded' }[]
-  ): Promise<void> => ipcRenderer.invoke('webpaths:saveAll', entries),
+  saveWebPagePaths: (entries: WebPagePathEntry[]): Promise<void> =>
+    ipcRenderer.invoke('webpaths:saveAll', entries),
 
   getWebPagePathsFile: (): Promise<string> => ipcRenderer.invoke('webpaths:getFilePath'),
 
@@ -401,9 +387,7 @@ const electronAPI = {
   backupWebPagePaths: (): Promise<string | null> => ipcRenderer.invoke('webpaths:backup'),
 
   // 返回还原后的条目数组，用户取消时返回 null
-  restoreWebPagePaths: (): Promise<
-    { id: string; url: string; createdAt: number; status: 'pending' | 'downloaded' }[] | null
-  > => ipcRenderer.invoke('webpaths:restore'),
+  restoreWebPagePaths: (): Promise<WebPagePathEntry[] | null> => ipcRenderer.invoke('webpaths:restore'),
 
   // Dialog
   confirmDialog: (message: string, title?: string): Promise<boolean> =>

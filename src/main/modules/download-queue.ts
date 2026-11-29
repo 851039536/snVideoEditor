@@ -9,6 +9,7 @@ import { killFfmpegProc } from './ffmpeg-shared'
 import { ensureDir, disposePath } from './fs-utils'
 import { createLogger } from './logger'
 import { formatDuration } from '@shared/time'
+import type { QueueItemDTO, QueueStatusDTO } from '@shared/models'
 import type { ChildProcess } from 'child_process'
 
 const logger = createLogger('download-queue')
@@ -22,30 +23,17 @@ const SAVE_DEBOUNCE_MS = 1000
 /** 同一队列项两次进度推送的最小间隔（毫秒），用于降低 IPC 频率 */
 const PROGRESS_THROTTLE_MS = 250
 
-export interface QueueItem {
-  id: string
-  url: string
-  output: string
+/**
+ * 队列条目：在渲染端视图（@shared/models 的 QueueItemDTO）之上只多 headers。
+ * 这样 getStatus() 的返回值与 preload 声明的 QueueStatusDTO 天然对齐。
+ */
+export interface QueueItem extends QueueItemDTO {
+  /** 仅主进程内部持有（可能含 Cookie），getStatus 返回前剔除 */
   headers?: Record<string, string>
-  /** Persistent cache directory for TS segments (enables resume after restart). */
-  cacheDir?: string
-  status: 'pending' | 'downloading' | 'merging' | 'completed' | 'failed' | 'cancelled' | 'paused'
-  progress: { percent: number; speed: string; eta: string }
-  error?: string
-  addedAt: number
-  fileName: string
-  /** Progress percentage at the moment of pause, used for resume offset. */
-  pausedAtPercent?: number
-  /** Total video duration in seconds recorded during the last download attempt. */
-  cachedDurationSec?: number
 }
 
-export interface QueueStatus {
-  items: QueueItem[]
-  isProcessing: boolean
-  activeIds: string[]
-  concurrency: number
-}
+/** 队列状态快照（渲染端与主进程共用同一份定义） */
+export type QueueStatus = QueueStatusDTO
 
 export type QueueProgressCallback = (
   itemId: string,

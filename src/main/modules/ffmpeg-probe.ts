@@ -2,16 +2,10 @@
 import { spawn } from 'child_process'
 import { getFfprobePath, type VideoMeta } from './ffmpeg-shared'
 import { AppError, toMessage } from './errors'
+import type { AudioMeta } from '@shared/models'
 
-/** 音频元数据（ffprobe 探测结果） */
-export interface AudioMeta {
-  duration: number
-  sampleRate: number
-  channels: number
-  codec: string
-  bitrate: number
-  size: number
-}
+/** 音频元数据（单一来源：@shared/models，向本层调用方保持原有导出名） */
+export type { AudioMeta } from '@shared/models'
 
 /** ffprobe -print_format json 输出中本模块用到的字段（其余忽略） */
 export interface FfprobeJson {

@@ -6,6 +6,7 @@ import { formatSize } from '@shared/format'
 import { secondsToHMS } from '@shared/time'
 import { VIDEO_EXTENSIONS, AUDIO_EXTENSIONS, TEXT_EXTENSIONS, ENCRYPTED_EXTENSION } from '@shared/mediaExt'
 import { createLogger } from './logger'
+import type { FileInfo } from '@shared/models'
 
 const logger = createLogger('file')
 
@@ -194,7 +195,7 @@ export async function selectSavePath(
 /**
  * Get basic file info
  */
-export function getFileInfo(filePath: string): { size: number; ext: string; name: string } {
+export function getFileInfo(filePath: string): FileInfo {
   const stat = fs.statSync(filePath)
   return {
     size: stat.size,

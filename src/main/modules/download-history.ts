@@ -3,19 +3,15 @@ import { app } from 'electron'
 import * as path from 'path'
 import { readJsonFile, writeJsonFileAtomic } from './json-persist'
 import { createLogger } from './logger'
+import type { HistoryEntry } from '@shared/models'
 
 const logger = createLogger('download-history')
 
 /** 历史条目上限：超出时丢弃最旧记录，避免文件无限膨胀 */
 const MAX_HISTORY_SIZE = 500
 
-export interface HistoryEntry {
-  fileName: string
-  url: string
-  output: string
-  completedAt: number
-  fileSize?: number
-}
+/** 下载历史条目（单一来源：@shared/models） */
+export type { HistoryEntry } from '@shared/models'
 
 let instance: DownloadHistoryManager | null = null
 

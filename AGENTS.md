@@ -28,9 +28,11 @@ src/
 │   ├── ipc/                  # 分域 IPC 注册（app / file / media / encode / crypto / download / webpaths / tts / window / operation）
 │   └── modules/              # ffmpeg.ts / crypto.ts / file.ts
 ├── preload/                  # contextBridge 安全 API
-│   ├── index.ts              # electronAPI 定义（类型 + 桥接实现）
-│   └── index.d.ts            # TypeScript 全局类型声明（ElectronAPI 接口）
+│   ├── index.ts              # electronAPI 桥接实现（编译期绑定 ElectronAPI）
+│   ├── index.d.ts            # 全局 Window.electronAPI 声明（只做转发）
+│   └── types.ts              # ElectronAPI 契约 + IPC 共享类型
 ├── shared/                   # 双进程共享纯函数层（别名 @shared，禁止 import electron/vue/DOM）
+│   ├── models.ts             # 跨进程数据模型（VideoMeta/AudioMeta/FileInfo/HistoryEntry/QueueItemDTO 等）
 │   ├── codec.ts              # isGpuCodec / isVp9Codec
 │   ├── time.ts               # secondsToHMS / secondsToTimecode / formatDuration / parseTimeInput
 │   ├── format.ts             # formatSize / formatSpeed
@@ -214,6 +216,8 @@ wrapOperation<Pick<BatchCryptoOptions, 'files' | 'password'>>(
 - **主进程禁止裸 `console.*`**：统一用 `createLogger('模块名')`（`src/main/modules/logger.ts`），日志落到 `userData/logs/main.log`（5MB × 3 轮转，自动脱敏口令/Cookie/主目录）；静默 catch 用 `logger.debug(...)` 留痕，排查时以 `SN_DEBUG=1` 启动
 - **可预期失败用 `AppError`**（`src/main/modules/errors.ts`）：`new AppError(用户可读文案, { code, cause })`，文案保持中文原文，`code` 供内部分支与日志聚合；禁止用 `throw new Error('empty')` 这类字符串哨兵做控制流（改文案即改行为）
 - **禁止 `new Promise(async (resolve, reject) => …)`**：async executor 抛错不会进 reject，会让 Promise 永久 pending、操作锁永不释放；需要异步就直接写 `async` 函数并 `return`/`throw`
+- **跨进程数据模型只有一处定义**：`src/shared/models.ts`；主进程模块用 `export type { X } from '@shared/models'` 转出，preload 从 `@shared/models` re-export，禁止再写同形状 interface
+- **新增/修改 IPC 通道必须同步改三处**：`src/main/ipc/<域>.ts` 注册、`src/preload/types.ts` 的 `ElectronAPI`、`src/preload/index.ts` 的实现；漏改任一处 `npm run typecheck` 会报错（实现带 `const electronAPI: ElectronAPI` 标注）
 
 ## 文件组织规则
 

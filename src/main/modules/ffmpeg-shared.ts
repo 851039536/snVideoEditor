@@ -237,14 +237,8 @@ export interface ProgressCallback {
   }): void
 }
 
-export interface VideoMeta {
-  duration: number
-  width: number
-  height: number
-  bitrate: number
-  codec: string
-  size: number
-}
+/** 视频元数据（单一来源：@shared/models，渲染端与本层共用同一份定义） */
+export type { VideoMeta } from '@shared/models'
 
 // ---- Progress parsing utilities ----
 /**
