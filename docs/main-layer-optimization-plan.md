@@ -241,6 +241,7 @@ R3 其余规范项（注释 / 日志 / 异常 / 接口 / 文档）
 - **为什么改**：找某个通道要读 781 行；且"域"和"文件"不对应时，新增通道必然加到错误的位置。拆分后每个文件 60~120 行，符合 AGENTS 的理想区间。
 - **风险**：中低。**通道名和顺序不能变**（preload 侧硬编码），仅移动注册位置；`registerDownloadHandlers` 里有 `DownloadQueueManager.getInstance()` 的初始化与回调绑定，迁移时注意初始化时序（`loadFromDisk()` 在 `whenReady` 里，必须仍在窗口创建前）。
 - **验证**：所有页面各点一次主要操作；下载队列重启恢复；`dialog:confirm` 弹窗正常。
+  > 执行结论：已落地为 `src/main/ipc/` 下 10 个分域模块，`main/index.ts` 772 → 105 行；6 处域错位全部归位，75 个通道集合与拆分前逐项一致（详见第九批执行记录）。
 
 ### R2-07 消除 `wrapOperation` 的内联泛型与样板 lambda
 - **位置**：`src/main/index.ts:197-206`、`212-226`、`235-261`、`266-290`、`295-313`、`318-334`、`342-372`、`381-397`、`488-492`、`660-668`
@@ -959,3 +960,63 @@ runner 的关键契约：
 ### 6. 下一批
 
 **R2-06（`main/index.ts` 拆分，已 768 行）** 或转 R3 系列（日志规范 R3-05 / 异常处理 R3-06 / 注释语言 R3-03）。若想优先让用户可感知：R3-05（日志落盘）对排查线上问题价值最高；若想收尾技术债：R2-06 把 IPC 注册按域拆开。
+
+---
+
+## 第九批（2026-11-29）：R2-06 —— `main/index.ts` 按域拆分
+
+**范围**：把 772 行的 `src/main/index.ts` 拆成 `src/main/ipc/` 下 10 个分域模块，同时把清单指出的 6 处域错位全部归位；通道名、参数顺序、租期与进度类型一律不变。
+
+### 1. 改了什么
+
+| 清单 ID | 文件 | 变更摘要 | 行数 |
+| --- | --- | --- | :--: |
+| R2-06 | `main/index.ts` | 只保留窗口创建、生命周期、`registerIpcHandlers()` 汇总调用 | 772 → 105 |
+| R2-06 | **新增** `ipc/operation.ts` | `wrapOperation` / `wrapPreviewOperation` / `abortActiveOperation` / `operation:cancel`（原 119-203 + 681-685 行） | 97 |
+| R2-06 | **新增** `ipc/app.ts` | `app:*` 6 个 + `dialog:confirm`（从下载域归位） | 64 |
+| R2-06 | **新增** `ipc/file.ts` | `file:*` 15 个，含从 `registerAppHandlers` 归位的 `file:delete`、从 TTS 域归位的 `file:selectTextFiles`/`file:scanTextFiles` | 90 |
+| R2-06 | **新增** `ipc/media.ts` | `video:getMeta` / `audio:getMeta`（从分割域归位）/ 分割合并 / 变速 / 解密预览 / 截图 / 缩略图 / `ffmpeg:getAvailableEncoders` | 76 |
+| R2-06 | **新增** `ipc/encode.ts` | 压缩、GIF、色彩、格式转换 8 个重编码通道 | 81 |
+| R2-06 | **新增** `ipc/crypto.ts` | `crypto:*` 4 个（30min 租期常量随域迁移） | 42 |
+| R2-06 | **新增** `ipc/download.ts` | 队列 11 个 + `video:download` + 下载历史 4 个；进度/状态广播抽 `bindQueueBroadcast()`，导出 `loadDownloadQueueFromDisk()` | 123 |
+| R2-06 | **新增** `ipc/webpaths.ts` | `webpaths:*` 5 个 + `video:fetchPageM3u8Browser` / `video:fetchM3u8Variants`（从下载域归位） | 61 |
+| R2-06 | **新增** `ipc/tts.ts` | `tts:*` 3 个（文本文件选择已移入 file 域） | 25 |
+| R2-06 | **新增** `ipc/window.ts` | `window:*` 4 个 | 35 |
+| R3-12 顺带 | `main/index.ts` | `app.on('activate', function () {...})` 改为箭头函数 | ±0 |
+
+### 2. 为什么
+
+1. **域与文件不对应会让新通道必然加错位置**：拆分前 `webpaths:*`、下载历史、`dialog:confirm`、m3u8 解析全塞在 `registerDownloadHandlers()` 里（占了该函数 187 行中的 100 行），而 `file:delete` 躺在 `registerAppHandlers`、`audio:getMeta` 躺在 `registerSplitMergeHandlers`。现在「找某个通道」= 按域找一个 ≤123 行的文件。
+2. **`main/index.ts` 是唯一同时承载「窗口装配」和「全部 IPC 注册」的文件**：它超出 AGENTS 500 行硬阈值 272 行，且每加一个功能必然再涨。拆完后入口只剩 105 行，读一遍就知道应用启动做了什么。
+3. **拆分本身零行为变更**：所有通道名、参数顺序、`Pick<>` 类型、`leaseMs`（30min / 10min / 5min）、`progressType` 全部原样搬运；`loadFromDisk()` 仍在 `createWindow()` 之前，广播回调仍在注册时绑定。
+
+### 3. 验证
+
+| 检查项 | 结果 |
+| --- | --- |
+| `npm run typecheck`（web + node） | ✅ 0 error |
+| `--noUnusedLocals --noUnusedParameters` | ✅ 0 error（无搬迁残留的 import） |
+| esbuild 全量 bundle `src/main/index.ts` | ✅ 成功 |
+| **通道集合逐项比对**（Electron stub + node 实跑 bundle，对比 HEAD 版 `index.ts`） | ✅ 两边均注册 **75** 个通道，`Compare-Object` **零差异** |
+| 每个 handler 均为函数（stub 里 `ipcMain.handle/on` 会校验） | ✅ 无「handler not a function」，说明搬迁时没有漏导出或写错符号 |
+
+> 75 个通道 = 本文清单里 `ipcMain.*` 字面量 54 个 + 各模块内部自行注册的 21 个（如 `player` / `web-paths` 侧）。
+
+### 4. 偏差（3 处）
+
+1. **拆成 10 个文件而不是清单写的 7 个**：清单的 `media` 若把压缩/GIF/色彩/转换一并装入，约 160 行且混了「探测」「重编码」两类；预览操作（截图/缩略图）原本只有 2 个通道，单独成文件（25 行级）不值得，故并入 `media`。最终 `media` 76 行、`encode` 81 行，各自职责可以用一句话说清。
+2. **`ffmpeg:getAvailableEncoders` 放进 `media.ts`**：它是 ffmpeg 能力探测，与 `operation:cancel` 无关；放在 `operation.ts` 会让该文件混入第二个域。
+3. **`index.ts` 停在 105 行而不是更薄**：`createWindow()` 与 `window-all-closed` 的清理顺序（临时片段 → 队列落盘 → quit）属于入口职责，下放到 `ipc/` 反而制造反向依赖。
+
+### 5. 风险与回归点
+
+| 等级 | 项 | 最小验证 |
+| :--: | --- | --- |
+| 中 | 注册顺序变化（原 app→file→split→compress→gif→color→convert→crypto→download→tts→cancel→window→player，现 app→file→media→encode→crypto→download→webpaths→tts→operation→window） | 通道名唯一，`ipcMain.handle` 顺序不影响分发；若渲染端出现「某按钮无响应」，按域文件定位即可 |
+| 中 | 下载队列初始化时序 | 启动应用 → 下载页：上次未完成项仍在；`download:getStatus` 正常 |
+| 低 | `dialog:confirm` 与网页路径备份/还原 | 重复下载确认弹窗点「确认/取消」各一次；备份、还原各一次 |
+| 低 | 各页面主要操作 | 分割 / 压缩 / GIF / 色彩 / 转换 / 加密 / TTS / 播放器缩略图各点一次 |
+
+### 6. 下一批
+
+剩余 R2 项按「风险由低到高」：**R2-16（fs 原语：`ensureDir` / `disposePath`）+ R2-12（`download-queue.ts` 三处内部重复）** 可同批，纯内部重构、无 IPC 面变化；之后 **R2-18（`page-fetcher` 单出口 + `webRequest` 监听器注销）** 是唯一的真实泄漏项；**R2-04 / R2-05**（选择器与二进制解析收敛）需要逐字核对用户可见文案与四种启动环境；**R2-15 / R2-17 / R2-10** 属于高风险区（NVENC 回退 / 下载并发 / 取消机制合一），建议各自单独一批。

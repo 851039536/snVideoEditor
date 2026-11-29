@@ -24,7 +24,8 @@ npm run build # 构建（勿私自执行，太慢）
 ```
 src/
 ├── main/                     # Electron 主进程
-│   ├── index.ts              # 入口：创建窗口 + 注册 IPC handlers（使用 wrapOperation 统一模式）
+│   ├── index.ts              # 入口：创建窗口 + 生命周期 + 汇总调用各域注册函数
+│   ├── ipc/                  # 分域 IPC 注册（app / file / media / encode / crypto / download / webpaths / tts / window / operation）
 │   └── modules/              # ffmpeg.ts / crypto.ts / file.ts
 ├── preload/                  # contextBridge 安全 API
 │   ├── index.ts              # electronAPI 定义（类型 + 桥接实现）
@@ -102,21 +103,26 @@ src/
 - **全局进度终态与组件本地 UI 解耦**：操作完成回调中，`progressStore.finish()/reset()`（全局状态）必须无条件执行；只有组件本地 UI 更新（结果列表、文件状态等）才用 `isUnmounted` 守卫跳过。这样用户中途切走/切回，进度面板仍能正确显示实时进度与完成态。
 - **按文件索引更新状态时用组件级快照**：常驻监听器通过组件级快照（如 `runSnapshot`）读取当前批次文件，避免运行中列表变动导致索引错位。
 
-取消操作：`operation:cancel` 同时清除 ffmpeg 子进程（`SIGTERM`）和 crypto 流（`destroy()`），取消后各模块 resolve(false) 而非 reject。
+取消操作：`operation:cancel` 经 `abortActiveOperation()` 按当前持锁操作类型分发——ffmpeg 系清子进程（`SIGTERM`）、crypto 走 `AbortController`、TTS 置取消标志、下载停队列；取消后各模块 resolve 失败结果而非 reject。
 
 ### IPC Handler 注册模式
 
-所有操作类 IPC handler 统一使用 `wrapOperation` 高阶函数注册，禁止手写 `acquireLock`/`try-finally`/`releaseLock`/`sendProgress` 样板代码：
+所有操作类 IPC handler 统一使用 `wrapOperation` 高阶函数注册（定义在 `src/main/ipc/operation.ts`），禁止手写 `acquireLock`/`try-finally`/`releaseLock`/`sendProgress` 样板代码：
 
 ```ts
-wrapOperation<TOpts>(channel, lockType, progressType, (opts, onProgress) => {
-  return actualHandler({ ...opts, onProgress });
-});
+wrapOperation<Pick<XOptions, 'input' | 'output'>>(channel, lockType, progressType, actualHandler);
+
+// 可选第 5 参数是锁租期（毫秒），长任务必须按实际耗时给足
+wrapOperation<Pick<BatchCryptoOptions, 'files' | 'password'>>(
+  'crypto:batchDecrypt', 'crypto', 'decrypt', (opts) => batchProcessFiles(false, opts), 30 * 60 * 1000
+);
 ```
 
+- `onProgress` 由包装器注入（业务函数收敛 `opts: TOpts & { onProgress }`），调用方不再写 `{ ...opts, onProgress }`
 - `lockType`：操作锁标识（如 `'split'`、`'compress'`、`'crypto'`），同一时刻只允许一个操作
 - `progressType`：进度事件中的 `type` 字段（如 `'split'`、`'encrypt'`），用于前端区分操作类型
-- 新增操作 handler 时必须在函数体内调用 wrapOperation，不得复制粘贴旧的 try-finally 模式
+- 预览类秒级操作（截图 / 缩略图）用 `wrapPreviewOperation`：不占锁、不受全局取消影响
+- 新增操作 handler 时必须在对应 `src/main/ipc/<域>.ts` 中调用 wrapOperation，不得复制粘贴旧的 try-finally 模式
 
 ## FFmpeg 二进制解析策略（ffmpeg.ts）
 
@@ -248,7 +254,8 @@ wrapOperation<TOpts>(channel, lockType, progressType, (opts, onProgress) => {
 - 辅助判断指标：圈复杂度 >10~15、嵌套深度超过 4 层、一个文件做 >1 件事
 - 快速判断 3 问：滚轮超过 3~4 屏才能看完？不能用一个短句说清职责？改了需求 A 会不小心影响 B？——任一为"是"就该拆
 - **存量文件执行策略**：新增文件强制遵守；存量超标文件为已知技术债，仅在因功能变更触碰该文件时渐进拆分，**禁止主动发起纯重构**
-- 当前已知超标清单（技术债备案，行数为 2026-10-18 实测）：`PlayerView.vue`（961）、`SplitMergeView.vue`（909）、`main/index.ts`（774）、`DownloadView.vue`（678）、`AudioSplitMergeView.vue`（593）、`TtsView.vue`（501）。`GifConvertView.vue`（367）与 `CompressView.vue`（345）已降至 500 行硬阈值以下；`CompressView.vue` 已于 2026-07 拆分（→ useCompressPreset / useCompressBatch / CompressParams.vue）
+- 当前已知超标清单（技术债备案，行数为 2026-10-18 实测）：`PlayerView.vue`（961）、`SplitMergeView.vue`（909）、`DownloadView.vue`（678）、`AudioSplitMergeView.vue`（593）、`TtsView.vue`（501）。`GifConvertView.vue`（367）与 `CompressView.vue`（345）已降至 500 行硬阈值以下；`CompressView.vue` 已于 2026-07 拆分（→ useCompressPreset / useCompressBatch / CompressParams.vue）
+- 主进程侧：`src/main/index.ts` 已于 2026-11-29 拆分（772 → 105 行，IPC 注册移入 `src/main/ipc/`，见 `docs/main-layer-optimization-plan.md` 第九批）；`src/main/modules/download-queue.ts`（532）仍超阈值，按 R2-12 渐进拆分
 
 ### 模块提取判定标准
 
