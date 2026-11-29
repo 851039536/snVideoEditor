@@ -31,12 +31,12 @@ export class DownloadHistoryManager {
     return instance
   }
 
-  /** Get the JSON file path for download history. */
+  /** 下载历史 JSON 文件的路径 */
   getFilePath(): string {
     return this.filePath
   }
 
-  /** Append a completed download entry to the history JSON. */
+  /** 追加一条已完成的下载记录到历史文件 */
   addEntry(entry: HistoryEntry): void {
     const entries = this.loadAll()
     entries.push(entry)
@@ -48,20 +48,20 @@ export class DownloadHistoryManager {
   }
 
   /**
-   * Check if a filename already exists in download history.
-   * Case-insensitive on all platforms for consistency.
+   * 检查文件名是否已在下载历史中。
+   * 为保持各平台一致，统一不区分大小写。
    */
   checkDuplicate(fileName: string): HistoryEntry | null {
     const lower = fileName.toLowerCase()
     return this.loadAll().find((e) => e.fileName.toLowerCase() === lower) || null
   }
 
-  /** Return all history entries (most recent first). */
+  /** 返回全部历史条目（最近的在前） */
   getAll(): HistoryEntry[] {
     return [...this.loadAll()].reverse()
   }
 
-  /** Clear all history entries. */
+  /** 清空全部历史记录 */
   clear(): void {
     this.saveAll([])
   }

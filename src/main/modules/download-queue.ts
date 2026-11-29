@@ -14,10 +14,10 @@ import type { ChildProcess } from 'child_process'
 
 const logger = createLogger('download-queue')
 
-/** Maximum number of items allowed in the download queue. */
+/** 队列允许的最大条目数 */
 const MAX_QUEUE_SIZE = 100
 
-/** Debounce delay (ms) for saveToDisk to avoid excessive writes on progress updates. */
+/** saveToDisk 的防抖间隔（毫秒），避免进度更新时频繁写盘 */
 const SAVE_DEBOUNCE_MS = 1000
 
 /** 同一队列项两次进度推送的最小间隔（毫秒），用于降低 IPC 频率 */
@@ -72,15 +72,15 @@ export class DownloadQueueManager {
     this.statusCb = cb
   }
 
-  /** Set max concurrent downloads (clamped 1–8). */
+  /** 设置最大并发下载数（钳位 1–8） */
   setConcurrency(n: number): void {
     this.concurrency = Math.max(1, Math.min(8, Math.round(n)))
-    // If we have spare slots, try to dispatch
+    // 有空闲槽位就尝试派发
     this.scheduleTasks()
   }
 
   enqueue(opts: DownloadOptions & { fileName?: string }): QueueItem {
-    // Reject if queue is at capacity
+    // 队列已满直接拒绝
     if (this.items.length >= MAX_QUEUE_SIZE) {
       throw new Error(
         `下载队列已满 (上限 ${MAX_QUEUE_SIZE} 个)。请等待部分任务完成或清空已完成项后再添加。`
@@ -90,8 +90,7 @@ export class DownloadQueueManager {
     const fileName = opts.fileName || path.basename(opts.output) || DEFAULT_DOWNLOAD_FILE_NAME
 
     const id = `dl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
-    // Place cache directory next to the output file (same drive) so disk space
-    // pressure follows user's save location instead of always hitting C drive.
+    // 缓存目录放在输出文件旁（同一磁盘）：磁盘压力跟随用户保存位置，而不是总落在 C 盘
     const outputDir = path.dirname(opts.output)
     const cacheDir = path.join(outputDir, `.sn-cache-${id}`)
     const item: QueueItem = {
@@ -108,7 +107,7 @@ export class DownloadQueueManager {
     this.items.push(item)
     this.notifyStatus()
 
-    // Trigger scheduling (non-blocking)
+    // 触发调度（非阻塞）
     this.scheduleTasks()
 
     return item
@@ -118,7 +117,7 @@ export class DownloadQueueManager {
     const idx = this.items.findIndex((i) => i.id === id)
     if (idx < 0) { return false }
     const item = this.items[idx]
-    // Only forbid removing active items; allow pending + terminal states
+    // 只禁止移除运行中的条目；待下载与终态条目允许移除
     if (item.status === 'downloading' || item.status === 'merging') { return false }
     // 移除即代表用户不再需要该任务，缓存（仅用于续传）一并清掉，避免磁盘泄漏
     this.disposeItemCache(item)
@@ -127,9 +126,9 @@ export class DownloadQueueManager {
     return true
   }
 
-  /** Batch-remove all terminal items (completed / failed / cancelled). Returns count removed. */
+  /** 批量移除终态条目（已完成 / 失败 / 已取消），返回移除数量 */
   clearTerminal(): number {
-    // Collect terminal items first so we can clean their cache dirs
+    // 先收集终态条目，便于逐个清理缓存目录
     const terminal = this.items.filter(
       (i) => i.status === 'completed' || i.status === 'failed' || i.status === 'cancelled'
     )
@@ -150,7 +149,7 @@ export class DownloadQueueManager {
   retryItem(id: string): boolean {
     const item = this.items.find((i) => i.id === id)
     if (!item) { return false }
-    // Allow retry for both failed and cancelled items (resume from cache)
+    // 失败与已取消都可重试（从缓存续传）
     if (item.status !== 'failed' && item.status !== 'cancelled') { return false }
     this.resetItemForRetry(item)
     this.notifyStatus()
@@ -158,7 +157,7 @@ export class DownloadQueueManager {
     return true
   }
 
-  /** Retry all failed items at once. Returns the number of items requeued. */
+  /** 一次性重试全部失败条目，返回重新入队的数量 */
   retryAllFailed(): number {
     let count = 0
     for (const item of this.items) {
@@ -175,16 +174,16 @@ export class DownloadQueueManager {
   }
 
   cancelAll(): void {
-    // Abort all active download controllers first
+    // 先中止所有活动下载的取消控制器
     for (const ac of this.activeAbortControllers.values()) {
       ac.abort()
     }
-    // Kill all active download processes
+    // 再终止所有活动下载进程
     for (const proc of this.activeProcs.values()) {
       killFfmpegProc(proc)
     }
 
-    // Mark all active items as cancelled BEFORE the Promise callbacks fire
+    // 必须在 Promise 回调触发前先把活动项标记为已取消
     for (const id of this.activeIds) {
       const item = this.items.find((i) => i.id === id)
       if (item && (item.status === 'downloading' || item.status === 'merging')) {
@@ -195,7 +194,7 @@ export class DownloadQueueManager {
     this.activeAbortControllers.clear()
     this.activeIds.clear()
 
-    // Mark all pending items as cancelled
+    // 待下载项一律标记为已取消
     for (const item of this.items) {
       if (item.status === 'pending' || item.status === 'paused') {
         item.status = 'cancelled'
@@ -206,7 +205,7 @@ export class DownloadQueueManager {
     this.notifyStatus()
   }
 
-  /** Cancel a single queue item (pending → cancelled, downloading → kill proc + cancelled). */
+  /** 取消单个队列项（待下载 → 已取消；下载中 → 终止进程后置为已取消） */
   cancelItem(id: string): boolean {
     const item = this.items.find((i) => i.id === id)
     if (!item) { return false }
@@ -225,8 +224,8 @@ export class DownloadQueueManager {
     return false // can't cancel completed/failed/already-cancelled
   }
 
-  /** Pause a downloading item: kill the ffmpeg process and mark as paused.
-   *  The partial output file is discarded; resume will restart from scratch. */
+  /** 暂停下载中的条目：终止 ffmpeg 进程并标记为已暂停。
+   *  半截输出会被丢弃，恢复时从头开始。 */
   pauseItem(id: string): boolean {
     const item = this.items.find((i) => i.id === id)
     if (!item) { return false }
@@ -236,15 +235,15 @@ export class DownloadQueueManager {
     return true
   }
 
-  /** Resume a paused item: set it back to pending so scheduleTasks picks it up.
-   *  Passes the paused-at progress so ffmpeg can seek past already-downloaded content. */
+  /** 恢复暂停的条目：置回待下载，由 scheduleTasks 拾取。
+   *  同时带上暂停时的进度，供 ffmpeg 跳过已下载内容。 */
   resumeItem(id: string): boolean {
     const item = this.items.find((i) => i.id === id)
     if (!item) { return false }
     if (item.status !== 'paused') { return false }
 
     item.status = 'pending'
-    // Keep existing progress display — don't flash to 0
+    // 保留既有进度显示，避免闪回 0
     item.error = undefined
     this.notifyStatus()
     this.scheduleTasks()
@@ -264,12 +263,12 @@ export class DownloadQueueManager {
 
   // ─── Persistence ───────────────────────────────────────────────────────────
 
-  /** Get the JSON file path for queue persistence. */
+  /** 队列持久化文件的路径 */
   private getQueueFilePath(): string {
     return path.join(app.getPath('userData'), 'download-queue.json')
   }
 
-  /** Save queue state to disk (debounced to avoid excessive writes). */
+  /** 防抖保存队列状态到磁盘（避免频繁写盘） */
   saveToDisk(): void {
     if (this.saveTimer) { clearTimeout(this.saveTimer) }
     this.saveTimer = setTimeout(() => {
@@ -277,7 +276,7 @@ export class DownloadQueueManager {
     }, SAVE_DEBOUNCE_MS)
   }
 
-  /** Immediately save queue state to disk (call on app quit). */
+  /** 立即保存队列状态到磁盘（退出应用时调用） */
   doSaveToDisk(): void {
     try {
       saveQueueFile(this.getQueueFilePath(), this.items, this.concurrency)
@@ -286,7 +285,7 @@ export class DownloadQueueManager {
     }
   }
 
-  /** Load queue state from disk and restore items. Called on app startup. */
+  /** 从磁盘加载队列并恢复条目（启动时调用） */
   loadFromDisk(): void {
     const result = loadQueueFile(this.getQueueFilePath())
     if (result.error) {
@@ -298,19 +297,19 @@ export class DownloadQueueManager {
       this.concurrency = result.data.concurrency
     }
 
-    // Restore items: downloading/merging → pending (needs re-scheduling), others keep state
+    // 恢复条目：downloading/merging → pending（需重新调度），其余保持原状态
     for (const item of result.data.items) {
       if (item.status === 'downloading' || item.status === 'merging') {
         item.status = 'pending'
         item.progress = { percent: 0, speed: '', eta: '' }
       }
-      // Cancelled/completed/failed/paused keep their state
+      // 已取消 / 已完成 / 失败 / 暂停保持原状态
       this.items.push(item)
     }
 
     if (this.items.length > 0) {
       this.notifyStatus()
-      // Schedule any pending/paused items for download
+      // 调度待下载项
       this.scheduleTasks()
     }
   }
@@ -318,24 +317,24 @@ export class DownloadQueueManager {
   // ─── Private ──────────────────────────────────────────────────────────────
 
   /**
-   * Kill the ffmpeg process for an active item and release the concurrency slot.
-   * Called by both cancelItem and pauseItem to avoid ~20 lines of duplication.
-   * Also synchronises ffmpeg-shared's currentProc to prevent zombie references.
+   * 终止某个活动条目的 ffmpeg 进程并释放并发槽位。
+   * cancelItem 与 pauseItem 共用，避免约 20 行重复。
+   * 同时同步 ffmpeg-shared 的 currentProc，避免残留僵尸引用。
    */
   private killAndRelease(
     item: QueueItem,
     targetStatus: 'cancelled' | 'paused'
   ): void {
-    // Mark target status first so .then/.catch guards in startDownload won't overwrite
+    // 先置目标状态，避免 startDownload 的 .then/.catch 守卫把它覆盖回下载中
     item.status = targetStatus
-    // Save progress snapshot for resume (pause only, not cancel)
+    // 记录续传用的进度快照（仅暂停需要，取消不需要）
     if (targetStatus === 'paused') {
       item.pausedAtPercent = item.progress.percent
     }
-    // Abort the download controller (interrupts net.fetch)
+    // 中止下载控制器（会打断 net.fetch）
     const ac = this.activeAbortControllers.get(item.id)
     if (ac) { ac.abort() }
-    // Kill the ffmpeg process for this item
+    // 终止该条目的 ffmpeg 进程
     const proc = this.activeProcs.get(item.id)
     if (proc) {
       killFfmpegProc(proc)
@@ -343,13 +342,13 @@ export class DownloadQueueManager {
     this.releaseItemResources(item.id)
     this.notifyStatus()
 
-    // Release the slot: try to start next pending task
+    // 释放槽位：尝试启动下一个待下载任务
     this.scheduleTasks()
 
     this.checkIdle()
   }
 
-  /** Mark isProcessing=false if nothing active and nothing pending. */
+  /** 无活动项且无待下载项时把 isProcessing 置回 false */
   private checkIdle(): void {
     if (this.activeIds.size === 0 && !this.items.some((i) => i.status === 'pending')) {
       this.isProcessing = false
@@ -383,7 +382,7 @@ export class DownloadQueueManager {
     if (this.statusCb) {
       this.statusCb(this.getStatus())
     }
-    // Debounced save to disk for persistence
+    // 防抖落盘（持久化）
     this.saveToDisk()
   }
 
@@ -412,22 +411,21 @@ export class DownloadQueueManager {
   }
 
   /**
-   * Try to fill available concurrency slots with pending items.
-   * This is called whenever a slot opens up (download finishes/fails/cancels)
-   * or when new items are enqueued.
+   * 尽量用待下载项填满并发槽位。
+   * 槽位空出（下载结束 / 失败 / 取消）或新增条目时都会调用。
    */
   private scheduleTasks(): void {
     const activeCount = this.activeIds.size
     const slots = this.concurrency - activeCount
     if (slots <= 0) { return }
 
-    // Find all pending items
+    // 找出所有待下载项
     const pending = this.items.filter((i) => i.status === 'pending')
     if (pending.length === 0) { return }
 
     this.isProcessing = true
 
-    // Start up to `slots` downloads concurrently
+    // 并发启动至多 slots 个下载
     const toStart = pending.slice(0, slots)
     for (const item of toStart) {
       this.startDownload(item)
@@ -437,10 +435,10 @@ export class DownloadQueueManager {
   private startDownload(item: QueueItem): void {
     item.status = 'downloading'
     this.activeIds.add(item.id)
-    // Create per-item abort controller for cancellation
+    // 每个条目独立 AbortController，便于逐项取消
     const abortController = new AbortController()
     this.activeAbortControllers.set(item.id, abortController)
-    // Ensure cacheDir exists
+    // 确保缓存目录存在
     if (item.cacheDir) {
       ensureDir(item.cacheDir)
     }
@@ -462,7 +460,7 @@ export class DownloadQueueManager {
           speed: data.speed ?? '',
           eta: data.etaSeconds !== undefined ? formatDuration(data.etaSeconds) : ''
         }
-        // Switch to merging status when ffmpeg merge phase starts
+        // ffmpeg 进入合并阶段时切换状态
         if (data.phase === 'merge' && item.status === 'downloading') {
           item.status = 'merging'
           this.notifyStatus()
@@ -477,13 +475,13 @@ export class DownloadQueueManager {
       }
     })
       .then(() => {
-        // Guard: don't overwrite if cancelAll() already marked this item
+        // 守卫：cancelAll() 已标记过的条目不要覆盖
         if (item.status === 'downloading' || item.status === 'merging') {
           item.status = 'completed'
           item.progress = { percent: 100, speed: '完成', eta: '0:00' }
           // 成功后分片已并入输出文件，缓存目录不再需要
           this.disposeItemCache(item)
-          // Append to download history
+          // 写入下载历史
           try {
             let fileSize: number | undefined
             try {
@@ -504,12 +502,12 @@ export class DownloadQueueManager {
         }
       })
       .catch((e) => {
-        // Guard: don't overwrite if cancelAll() already marked this item
+        // 守卫：cancelAll() 已标记过的条目不要覆盖
         if (item.status === 'downloading' || item.status === 'merging') {
           item.status = 'failed'
           item.error = cleanError(e)
           logger.debug('下载项失败：', item.id, item.error)
-          // Keep cacheDir intact for resume on retry (don't delete partial segments)
+          // 保留 cacheDir 以便重试续传（不要删已下载分片）
         }
       })
       .finally(() => {
@@ -517,7 +515,7 @@ export class DownloadQueueManager {
         this.notifyProgress(item.id, item.progress, true)
         this.notifyStatus()
 
-        // Release slot: try to dispatch next pending item
+        // 释放槽位：尝试派发下一个待下载项
         this.scheduleTasks()
 
         this.checkIdle()
@@ -525,7 +523,7 @@ export class DownloadQueueManager {
   }
 }
 
-/** Extract a clean error message from caught values. */
+/** 从任意抛出值中提取干净的错误信息 */
 function cleanError(e: unknown): string {
   if (e instanceof Error) { return e.message }
   if (typeof e === 'string') { return e }

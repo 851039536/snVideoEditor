@@ -27,12 +27,12 @@ export async function decryptForPlayback(
     throw new Error('密码至少需要4个字符')
   }
 
-  // Verify the file looks like an encrypted file (has .enc suffix)
+  // 校验看起来像加密文件（带 .enc 后缀）
   if (!isEncryptedFile(input)) {
     throw new Error('不是加密视频文件（缺少 .enc 扩展名）')
   }
 
-  // Generate temp output path
+  // 生成临时输出路径
   const baseName = path.basename(input, path.extname(input))
   const tempName = `sn_player_${Date.now()}_${baseName}`
   const tempPath = path.join(tempDir, tempName)

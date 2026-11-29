@@ -35,13 +35,12 @@ export interface DownloadOptions {
 }
 
 /**
- * Download a m3u8 stream and save as MP4.
+ * 下载 m3u8 流并保存为 MP4。
  *
- * Uses Electron's Chromium network stack (net.fetch) to download the m3u8
- * playlist and all TS segments — this bypasses Cloudflare anti-bot protection
- * because the TLS fingerprint and cookies match a real browser.
+ * 走 Electron 的 Chromium 网络栈（net.fetch）抓播放列表与全部分片：
+ * TLS 指纹与 Cookie 都和真实浏览器一致，可绕过多数 Cloudflare 反爬。
  *
- * After local download, ffmpeg handles the local-only m3u8 → MP4 conversion.
+ * 分片落到本地后，再由 ffmpeg 完成「本地 m3u8 → MP4」的转码。
  */
 export async function downloadM3u8(opts: DownloadOptions): Promise<boolean> {
   return downloadViaChromium({
@@ -73,9 +72,9 @@ export async function downloadM3u8(opts: DownloadOptions): Promise<boolean> {
 export type { M3u8Variant } from '@shared/models'
 
 /**
- * Fetch and parse a master m3u8 playlist to extract available quality variants.
- * If the playlist is not a master playlist (no #EXT-X-STREAM-INF), returns an
- * empty array — meaning it's a single-quality direct playlist.
+ * 抓取并解析 master m3u8 播放列表，提取可用的清晰度变体。
+ * 若不是 master 播放列表（没有 #EXT-X-STREAM-INF），返回空数组——
+ * 表示这是单清晰度的直接播放列表。
  */
 export async function fetchM3u8Variants(
   m3u8Url: string,
@@ -99,10 +98,10 @@ export async function fetchM3u8Variants(
 }
 
 /**
- * Parse a master m3u8 playlist to extract variant streams.
+ * 解析 master m3u8 播放列表，提取各清晰度变体。
  */
 function parseMasterPlaylist(content: string, baseUrl: string): M3u8Variant[] {
-  // Check if it's a master playlist (has #EXT-X-STREAM-INF)
+  // 没有 #EXT-X-STREAM-INF 说明不是 master 播放列表
   if (!content.includes('#EXT-X-STREAM-INF')) {
     return []
   }
@@ -114,7 +113,7 @@ function parseMasterPlaylist(content: string, baseUrl: string): M3u8Variant[] {
     const line = lines[i].trim()
 
     if (line.startsWith('#EXT-X-STREAM-INF')) {
-      // Parse RESOLUTION
+      // 解析分辨率与带宽
       const resMatch = line.match(/RESOLUTION=(\d+)x(\d+)/i)
       const bwMatch = line.match(/BANDWIDTH=(\d+)/i)
 
@@ -122,7 +121,7 @@ function parseMasterPlaylist(content: string, baseUrl: string): M3u8Variant[] {
       const bandwidth = bwMatch ? parseInt(bwMatch[1], 10) : undefined
       const resolution = resMatch ? `${resMatch[1]}x${resMatch[2]}` : '未知'
 
-      // The next non-comment line is the variant URL
+      // 紧跟其后的第一个非注释行就是该变体的地址
       let variantUrl = ''
       for (let j = i + 1; j < lines.length; j++) {
         const nextLine = lines[j].trim()
@@ -133,7 +132,7 @@ function parseMasterPlaylist(content: string, baseUrl: string): M3u8Variant[] {
       }
 
       if (variantUrl) {
-        // Resolve relative URL
+        // 相对地址补全为绝对地址
         let fullUrl: string
         try {
           fullUrl = new URL(variantUrl, baseUrl).href
@@ -141,7 +140,7 @@ function parseMasterPlaylist(content: string, baseUrl: string): M3u8Variant[] {
           fullUrl = variantUrl
         }
 
-        // Generate label
+        // 生成展示用标签（如「480p (854x480)」）
         const pLabel = height > 0 ? getStandardLabel(height) : null
         const label = pLabel
           ? `${pLabel} (${resolution})`
@@ -158,13 +157,13 @@ function parseMasterPlaylist(content: string, baseUrl: string): M3u8Variant[] {
     }
   }
 
-  // Sort by height ascending (low to high quality)
+  // 按高度升序（低清晰度在前）
   variants.sort((a, b) => a.height - b.height)
   return variants
 }
 
 /**
- * Map vertical resolution to standard label (360p, 480p, 720p, 1080p, etc.)
+ * 把纵向分辨率映射为标准清晰度标签（360p / 480p / 720p / 1080p 等）
  */
 function getStandardLabel(height: number): string {
   if (height <= 0) { return '未知' }

@@ -60,7 +60,7 @@ const AUDIO_FILTERS: FileFilter[] = [
 ]
 
 /**
- * Open native dialog to select video files
+ * 打开原生对话框选择视频文件（可多选）
  */
 export async function selectVideoFiles(): Promise<string[]> {
   const window = BrowserWindow.getFocusedWindow()
@@ -78,7 +78,7 @@ export async function selectVideoFiles(): Promise<string[]> {
 }
 
 /**
- * Open native dialog to select a single video file
+ * 打开原生对话框选择单个视频文件
  */
 export async function selectSingleVideoFile(): Promise<string | null> {
   const window = BrowserWindow.getFocusedWindow()
@@ -96,7 +96,7 @@ export async function selectSingleVideoFile(): Promise<string | null> {
 }
 
 /**
- * Open native dialog to select video + encrypted files for the player
+ * 打开原生对话框选择视频或加密文件（播放器用，可多选）
  */
 export async function selectPlayerFiles(): Promise<string[]> {
   const window = BrowserWindow.getFocusedWindow()
@@ -114,7 +114,7 @@ export async function selectPlayerFiles(): Promise<string[]> {
 }
 
 /**
- * Open native dialog to select audio files
+ * 打开原生对话框选择音频文件（可多选）
  */
 export async function selectAudioFiles(): Promise<string[]> {
   const window = BrowserWindow.getFocusedWindow()
@@ -132,7 +132,7 @@ export async function selectAudioFiles(): Promise<string[]> {
 }
 
 /**
- * Open native dialog to select text files for TTS
+ * 打开原生对话框选择文本文件（TTS 批量用，可多选）
  */
 export async function selectTextFiles(): Promise<string[]> {
   const window = BrowserWindow.getFocusedWindow()
@@ -150,7 +150,7 @@ export async function selectTextFiles(): Promise<string[]> {
 }
 
 /**
- * Open native dialog to select a directory
+ * 打开原生对话框选择目录
  */
 export async function selectDirectory(): Promise<string | null> {
   const window = BrowserWindow.getFocusedWindow()
@@ -167,7 +167,7 @@ export async function selectDirectory(): Promise<string | null> {
 }
 
 /**
- * Open save dialog for output path
+ * 打开保存对话框获取输出路径
  */
 export async function selectSavePath(
   defaultName: string,
@@ -193,7 +193,7 @@ export async function selectSavePath(
 }
 
 /**
- * Get basic file info
+ * 获取文件基础信息（大小 / 扩展名 / 文件名）
  */
 export function getFileInfo(filePath: string): FileInfo {
   const stat = fs.statSync(filePath)
@@ -205,7 +205,7 @@ export function getFileInfo(filePath: string): FileInfo {
 }
 
 /**
- * Scan directory recursively for files with given extensions
+ * 递归扫描目录，收集扩展名在给定集合内的文件
  */
 function scanFiles(dirPath: string, exts: Set<string>): string[] {
   const results: string[] = []
@@ -237,28 +237,28 @@ function scanFiles(dirPath: string, exts: Set<string>): string[] {
 }
 
 /**
- * Scan directory for video files recursively
+ * 递归扫描目录中的视频文件
  */
 export function scanVideoFiles(dirPath: string): string[] {
   return scanFiles(dirPath, new Set(VIDEO_FILTERS[0].extensions))
 }
 
 /**
- * Scan directory for video + encrypted files recursively (for player)
+ * 递归扫描目录中的视频与加密文件（播放器用）
  */
 export function scanPlayerFiles(dirPath: string): string[] {
   return scanFiles(dirPath, new Set(PLAYER_FILTERS[0].extensions))
 }
 
 /**
- * Scan directory for text files (.txt, .md) for TTS
+ * 递归扫描目录中的文本文件（.txt / .md，TTS 用）
  */
 export function scanTextFiles(dirPath: string): string[] {
   return scanFiles(dirPath, new Set(TEXT_FILTERS[0].extensions))
 }
 
 /**
- * Generate output path for encrypted/decrypted file
+ * 生成加密 / 解密的输出路径
  */
 export function generateCryptoOutputPath(inputPath: string, isEncrypt: boolean): string {
   const dir = path.dirname(inputPath)
@@ -268,9 +268,9 @@ export function generateCryptoOutputPath(inputPath: string, isEncrypt: boolean):
   if (isEncrypt) {
     return path.join(dir, `${name}${ext}.${ENCRYPTED_EXTENSION}`)
   } else {
-    // Remove .enc extension if present
+    // 有 .enc 后缀时去掉它
     if (ext.toLowerCase() === `.${ENCRYPTED_EXTENSION}`) {
-      // Need to get the original extension before .enc
+      // 需要取 .enc 之前的原始扩展名，直接截断即可
       const baseName = path.basename(inputPath, ext)
       return path.join(dir, baseName)
     }

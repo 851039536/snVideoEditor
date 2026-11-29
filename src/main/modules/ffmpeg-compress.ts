@@ -19,7 +19,7 @@ function extractErrorSummary(stderrText: string): string {
   const lines = stderrText.split('\n')
   const errorPattern = /(?:nvenc|qsv|amf|vaapi)\s*@|Error while opening|Error initializing|Driver does not|not support|incorrect parameters|Conversion failed|Invalid|Unknown encoder|No such file|hwaccel|cuda|cuInit|No capable devices|Unknown hwaccel/i
 
-  // Find lines matching known error patterns
+  // 找出命中已知错误特征的行
   const errorIdxs: number[] = []
   for (let i = 0; i < lines.length; i++) {
     if (errorPattern.test(lines[i])) {
@@ -28,7 +28,7 @@ function extractErrorSummary(stderrText: string): string {
   }
 
   if (errorIdxs.length > 0) {
-    // Collect error lines + 1 line of surrounding context
+    // 收集错误行及其上下各一行，保留必要上下文
     const contextSet = new Set<number>()
     for (const idx of errorIdxs) {
       for (let j = Math.max(0, idx - 1); j <= Math.min(lines.length - 1, idx + 1); j++) {
@@ -39,7 +39,7 @@ function extractErrorSummary(stderrText: string): string {
     return sorted.map((i) => lines[i].trim()).filter(Boolean).join('\n')
   }
 
-  // Fallback: last lines that aren't progress noise
+  // 退化策略：取尾部非进度噪音的行
   const meaningful = lines.filter((l) => {
     const t = l.trim()
     if (!t) { return false }
@@ -58,33 +58,32 @@ export interface CompressOptions {
   codec: string
   audioBitrate?: string
   preset?: string
-  /** NVENC-specific preset (p1 fastest ~ p7 best quality). Only used when codec includes 'nvenc'. */
+  /** NVENC 专用 preset（p1 最快 ~ p7 质量最好），仅当 codec 含 'nvenc' 时生效 */
   nvencPreset?: string
   twoPass?: boolean
   onProgress?: ProgressCallback
-  /** Called when NVENC driver is incompatible and falls back to CPU encoding */
+  /** NVENC 驱动不兼容、已回退到 CPU 编码时回调 */
   onFallback?: (original: string, fallback: string) => void
 }
 
 export interface BatchCompressOptions {
   files: { input: string; output: string; crf: number; resolution: string; bitrate: string; codec: string; audioBitrate?: string; preset?: string; nvencPreset?: string; twoPass?: boolean }[]
   onProgress?: ProgressCallback
-  /** Called when NVENC driver is incompatible and falls back to CPU encoding */
+  /** NVENC 驱动不兼容、已回退到 CPU 编码时回调 */
   onFallback?: (original: string, fallback: string) => void
 }
 
 /**
- * GPU pipeline mode for NVENC encoding.
- * - 'full-gpu': NVDEC decode (frames stay in GPU memory) + scale_cuda + NVENC.
- *               Eliminates CPU decode bottleneck → higher GPU utilization & speed.
- * - 'software': CPU decode + CPU scale + NVENC. Fallback when CUDA unavailable.
+ * NVENC 编码的 GPU 流水线模式：
+ * - 'full-gpu'：NVDEC 解码（帧留在显存）+ scale_cuda + NVENC，
+ *               省掉 CPU 解码瓶颈，GPU 利用率与速度更高；
+ * - 'software'：CPU 解码 + CPU 缩放 + NVENC，CUDA 不可用时的退路。
  */
 type GpuPipelineMode = 'full-gpu' | 'software'
 
 /**
- * Double a bitrate string (e.g. '320k' → '640k', '1.5M' → '3M').
- * Used to compute a -bufsize of 2× the target bitrate for NVENC VBR.
- * Returns the input unchanged if it doesn't match the expected pattern.
+ * 把码率字符串翻倍（如 '320k' → '640k'、'1.5M' → '3M'）。
+ * 用于给 NVENC VBR 计算 2 倍目标码率的 -bufsize；不匹配格式时原样返回。
  */
 function doubleBitrate(bitrate: string): string {
   const m = bitrate.match(/^(\d+(?:\.\d+)?)([kKmM]?)$/)
@@ -96,8 +95,8 @@ function doubleBitrate(bitrate: string): string {
 }
 
 /**
- * Build ffmpeg arguments for a single compress pass.
- * Does NOT include '-pass' or output path — those are added per-pass.
+ * 构建单遍压缩的 ffmpeg 参数。
+ * 不包含 '-pass' 与输出路径——这两项由各遍自己追加。
  */
 function buildCompressArgs(opts: CompressOptions, gpuMode: GpuPipelineMode = 'software'): string[] {
   const isGpu = isGpuCodec(opts.codec || '')
@@ -108,9 +107,9 @@ function buildCompressArgs(opts: CompressOptions, gpuMode: GpuPipelineMode = 'so
   const args: string[] = []
 
   if (useFullGpu) {
-    // Full GPU pipeline: NVDEC decode → (scale_cuda) → NVENC encode
-    // -hwaccel_output_format cuda keeps decoded frames in GPU memory,
-    // avoiding the GPU→CPU→GPU round-trip that made plain -hwaccel cuda slower.
+    // 全 GPU 流水线：NVDEC 解码 →（scale_cuda）→ NVENC 编码
+    // -hwaccel_output_format cuda 让解码帧留在显存，
+    // 避免 GPU→CPU→GPU 往返（这正是单用 -hwaccel cuda 更慢的原因）。
     args.push('-hwaccel', 'cuda', '-hwaccel_output_format', 'cuda')
   }
 
@@ -120,8 +119,8 @@ function buildCompressArgs(opts: CompressOptions, gpuMode: GpuPipelineMode = 'so
   if (opts.bitrate) {
     args.push('-b:v', opts.bitrate)
     if (isNvenc) {
-      // NVENC VBR without -maxrate overshoots the target badly (e.g. 320k→560k).
-      // Constrain peaks with -maxrate (= target) and a 2× rate buffer.
+      // NVENC 的 VBR 不加 -maxrate 会明显超目标码率（如 320k 跑到 560k），
+      // 用 -maxrate（= 目标）加 2 倍码率缓冲来压峰。
       args.push('-rc', 'vbr', '-maxrate', opts.bitrate, '-bufsize', doubleBitrate(opts.bitrate))
     }
   } else if (isNvenc) {
@@ -134,7 +133,7 @@ function buildCompressArgs(opts: CompressOptions, gpuMode: GpuPipelineMode = 'so
 
   if (hasScaling) {
     if (useFullGpu) {
-      // GPU-side scaling: keeps frames in GPU memory throughout the pipeline
+      // 显存内缩放：整条流水线的帧都留在 GPU
       args.push('-vf', `scale_cuda=${opts.resolution}`)
     } else {
       args.push('-vf', `scale=${opts.resolution}`)
@@ -144,7 +143,7 @@ function buildCompressArgs(opts: CompressOptions, gpuMode: GpuPipelineMode = 'so
   args.push('-c:a', 'aac', '-b:a', opts.audioBitrate || '32k')
 
   if (isNvenc) {
-    // NVENC preset: p1(fastest) ~ p7(best quality), p4 is the balanced default
+    // NVENC preset：p1 最快 ~ p7 质量最好，p4 为均衡默认值
     args.push('-preset', opts.nvencPreset || 'p4')
   } else if (!isGpu && !isVp9Codec(opts.codec || '')) {
     args.push('-preset', opts.preset || 'fast')

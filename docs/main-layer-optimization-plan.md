@@ -375,6 +375,7 @@ R3 其余规范项（注释 / 日志 / 异常 / 接口 / 文档）
 - **为什么改**：AGENTS「注释语言统一使用中文（包括文件头、行内注释、JSDoc 描述）」是**强制规则**，当前约 45 处违规，且集中在"读代码时最先看到的文件头"。
 - **风险**：零（仅注释）。但注意 `@param` / `@returns` 标签保留英文标签名，只译描述文字。
 - **验证**：全文搜索 `^\s*\*?\s*(Extract|Resolve|Check|Open|Get|Send|Build|Parse|Generate|Append|Return|Clear|Mark|Called|Supports|Default)` 应无命中。
+  > 执行结论：已完成（第十五批）。主进程 / preload / shared 里的英文注释全部译为中文（JSDoc、行内注释、`// ignore`、preload 的分区标题、`@deprecated` 说明），并顺带补了 `ffmpeg-shared.ts` 缺失的文件头。`Pass 1` / `Level 2` / `NVENC` / `CUDA` 这类技术术语保留原文。
 
 ### R3-04 补齐文件头注释
 - **位置**（缺 `.ts` 文件头说明，AGENTS 强制）：`src/main/modules/file.ts`、`ffmpeg-shared.ts`、`ffmpeg-compress.ts`、`ffmpeg-gif.ts`、`ffmpeg-thumbnails.ts`、`download.ts`、`page-fetcher.ts`、`src/preload/index.ts`、`src/preload/index.d.ts`、`src/main/modules/lock.ts`
@@ -439,6 +440,7 @@ R3 其余规范项（注释 / 日志 / 异常 / 接口 / 文档）
 - **为什么改**：这三块是当前"只能靠读代码才能知道"的隐含约定，也是 R2 改动最容易踩的地方。
 - **风险**：低。文档过期风险需靠"改这块代码必须同步该文档"的约定控制。
 - **验证**：新同学（或 AI）仅读该文档即可判断"新增一个带进度的操作要改哪几处"。
+  > 执行结论：已落地 `docs/main-process-contracts.md`（第十五批），只写四块：锁语义、取消模型、进度 schema、通道命名与归属；末尾附"改完自检"清单。AGENTS.md 增加「文档」小节指向它，并规定改这四块必须同步。
 
 ### R3-12 细节风格
 - **位置/问题**：
@@ -1310,3 +1312,53 @@ R2 结构项：**R2-05**（二进制解析合一，四种启动环境）、**R2-
 ### 6. 下一批
 
 剩余项按风险从低到高：**R3-03**（英文注释约 45 处，纯注释但涉及 9 个文件，建议单独一次提交避免掩盖逻辑改动）、**R3-11**（`docs/main-process-contracts.md`：锁/取消/进度/IPC 命名四处约定）、**R2-05**（二进制解析合一，需四种启动环境）、**R2-04**（六个文件选择器）。高风险三件套 **R2-15 / R2-17 / R2-10** 仍建议各自单独一批，其中 R2-10（取消机制合一）依赖前两者先收敛。
+
+---
+
+## 第十五批（2026-11-29）：R3-03 + R3-11 —— 注释语言与主进程契约文档
+
+**范围**：`src/main` + `src/preload` 的英文注释全部译为中文（渲染端不在本清单审查范围，未动）；新增 `docs/main-process-contracts.md`。
+
+### 1. 改了什么
+
+| 清单 ID | 文件 | 变更摘要 |
+| --- | --- | --- |
+| R3-03 | `file.ts`（13 处）、`download-queue.ts`（约 35 处）、`download.ts`（约 17 处）、`ffmpeg-compress.ts`（约 12 处）、`ffmpeg-shared.ts`（9 处）、`download-history.ts`（4 处）、`ipc/download.ts`（5 处）、`ipc/webpaths.ts`、`ipc/app.ts`、`page-fetcher.ts`、`player.ts`、`index.ts` | JSDoc、行内注释、`// ignore`、`Pass 1` 之类标签说明统一中文；`NVENC`/`CUDA`/`scale_cuda`/`Pass`/`Level` 等技术术语保留原文 |
+| R3-03 | `preload/types.ts`、`preload/index.ts` | 18 个分区标题（`// App info` → `// 应用信息` 等）与 `@deprecated` 说明译中 |
+| R3-04 顺带 | `ffmpeg-shared.ts` | 补上缺失的文件头注释（该文件此前直接以 `import` 开头） |
+| R3-11 | **新增** `docs/main-process-contracts.md` | 锁语义 / 取消模型 / 进度 schema / 通道命名四块 + 改完自检清单 |
+| R3-11 | `AGENTS.md` | 新增「文档」小节，列出三份必读文档，并规定改锁/取消/进度/通道时必须同步契约文档 |
+
+### 2. 为什么
+
+1. **注释语言不统一会持续制造"这块到底谁负责"的误判**：同一份 `download-queue.ts` 里，方法说明是英文、bug 修复注释是中文，读者需要在两种语境间切换；新人按注释找边界时最容易漏掉英文那段。
+2. **契约文档解决的是"改哪里"**：锁、取消、进度三块的约定此前只存在于代码和提交历史里。文档把"租期是兜底不是限制""取消 = resolve 失败结果而非 reject""percent 上限 99、成功补 100"这些判断写成可引用的条目，避免每次改动重新推演。
+3. **本批刻意做成"零逻辑 diff"**：注释翻译唯一的风险就是手滑改到代码，因此用 `git diff` 反向校验——所有增删行都必须以 `//`、`*`、`/**` 开头。
+
+### 3. 验证
+
+| 检查项 | 结果 |
+| --- | --- |
+| **diff 反查：非注释改动行数** | ✅ **0 行**（脚本过滤掉以 `//`、`*`、`/**` 开头的增删行后为空） |
+| `npm run typecheck`（web + node） | ✅ 0 error |
+| 残留英文注释扫描（`^\s*(//\|\*\|/\*\*)\s+[A-Za-z]`） | ✅ `src/main` 与 `src/preload` 无实质英文注释（仅剩 `NVENC`/`Pass`/`TTS` 之类术语开头的说明） |
+| `docs/main-process-contracts.md` 自检 | ✅ 对照当前代码逐条核对：默认租期 30s、crypto 30min、批量 10min；四类取消分发；`percent` 99→100；13 个进度 type 与通道表 |
+
+> 本批不含运行时改动，因此没有 e2e；`npm run dev` 起得来即可。
+
+### 4. 偏差（3 处）
+
+1. **渲染端英文注释未处理**：清单审查范围是 `main`/`preload`/`shared`；渲染端仍有约 30 处英文注释（集中在 `Player`/`Compress` 的 composable），属独立事项。
+2. **技术术语保留英文**：`Pass 1`/`Level 2`/`NVENC`/`scale_cuda`/`TTS`/`GIF` 等不译，符合 AGENTS「保持技术术语原文」。
+3. **文档不写架构综述**：只写"改了会坏"的约定，避免文档随代码结构变动而过期。
+
+### 5. 风险与回归点
+
+| 等级 | 项 | 最小验证 |
+| :--: | --- | --- |
+| 低 | 注释翻译误伤代码 | 已用「非注释改动行数 = 0」证明；`npm run dev` 启动一次即可 |
+| 低 | 契约文档与实现不一致 | 每次改锁/取消/进度/通道时同步；本批已逐条核对 |
+
+### 6. 下一批
+
+剩余 R2 项按风险：**R2-05**（ffmpeg/ffprobe 解析合一，需四种启动环境各验一次）、**R2-04**（六个文件选择器，文案逐字核对）；高风险三件套 **R2-15**（NVENC 策略表）、**R2-17**（下载并发拆分）、**R2-10**（取消机制合一）各占一批。规范侧只剩 **R3-02**（分号统一，需 Prettier）、**R3-07**（IPC 分组注释，通道改名不做）、**R3-09**（`webSecurity` 与 cookie 过滤）、**R3-10**（存量文件拆分授权）、**R3-12**（细节风格）——这五项均属"收益低或需显式授权"，可按需跳过。

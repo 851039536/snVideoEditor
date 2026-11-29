@@ -99,7 +99,7 @@ app.whenReady().then(() => {
 
   registerIpcHandlers();
 
-  // Restore download queue from disk（必须在创建窗口前，避免 UI 先看到空队列）
+  // 从磁盘恢复下载队列（必须在创建窗口前，避免 UI 先看到空队列）
   loadDownloadQueueFromDisk();
 
   createWindow();
@@ -114,7 +114,7 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => {
   // 清理分割/变速产生的临时片段
   clearTempClipsDir();
-  // Save download queue state before quitting
+  // 退出前保存下载队列状态
   DownloadQueueManager.getInstance().doSaveToDisk();
   if (process.platform !== 'darwin') {
     app.quit();

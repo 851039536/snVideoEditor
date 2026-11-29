@@ -10,12 +10,12 @@ import type { WebPageEntry } from '../modules/web-paths';
 export function registerWebPathsHandlers(): void {
   const webPathsManager = WebPathsManager.getInstance();
 
-  // Page fetch (not wrapped — no ffmpeg involvement)
+  // 网页抓取（不包 wrapOperation：不涉及 ffmpeg）
   ipcMain.handle('video:fetchPageM3u8Browser', async (_event, pageUrl: string) => {
     return fetchPageM3u8ViaBrowser(pageUrl);
   });
 
-  // Quality variant parsing (not wrapped — no ffmpeg involvement)
+  // 清晰度解析（同上，不涉及 ffmpeg）
   ipcMain.handle('video:fetchM3u8Variants', async (_event, m3u8Url: string, headers?: Record<string, string>) => {
     return fetchM3u8Variants(m3u8Url, headers);
   });

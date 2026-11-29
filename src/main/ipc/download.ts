@@ -9,7 +9,7 @@ import { wrapOperation } from './operation';
 
 /** 把队列进度转发给渲染窗口（队列自身不持有窗口引用） */
 function bindQueueBroadcast(queueManager: DownloadQueueManager): void {
-  // Progress broadcast callback — uses the main window to push events
+  // 进度广播：用主窗口把事件推给渲染端
   queueManager.setProgressCallback((queueId, data) => {
     const wins = BrowserWindow.getAllWindows();
     if (wins.length > 0) {
@@ -17,7 +17,7 @@ function bindQueueBroadcast(queueManager: DownloadQueueManager): void {
     }
   });
 
-  // Status broadcast — full queue snapshot on every mutation
+  // 状态广播：每次变更推送完整队列快照
   queueManager.setStatusCallback((status) => {
     const wins = BrowserWindow.getAllWindows();
     if (wins.length > 0) {
@@ -36,7 +36,7 @@ export function registerDownloadHandlers(): void {
   const queueManager = DownloadQueueManager.getInstance();
   bindQueueBroadcast(queueManager);
 
-  // Enqueue a download task
+  // 入队一个下载任务
   ipcMain.handle(
     'download:enqueue',
     async (
@@ -65,7 +65,7 @@ export function registerDownloadHandlers(): void {
     return queueManager.resumeItem(id);
   });
 
-  // Cancel all downloads and clear queue
+  // 取消全部下载并清空队列
   ipcMain.handle('download:cancelQueue', async () => {
     queueManager.cancelAll();
   });
@@ -74,7 +74,7 @@ export function registerDownloadHandlers(): void {
     return queueManager.removeItem(id);
   });
 
-  // Batch-clear all terminal (completed/failed/cancelled) items
+  // 批量清理终态条目（已完成 / 失败 / 已取消）
   ipcMain.handle('download:clearTerminal', async () => {
     return queueManager.clearTerminal();
   });

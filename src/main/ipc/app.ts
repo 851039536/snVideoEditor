@@ -44,7 +44,7 @@ export function registerAppHandlers(): void {
     };
   });
 
-  // Native confirm dialog (reusable for duplicate download prompts)
+  // 原生确认框（重复下载提示等场景复用）
   ipcMain.handle('dialog:confirm', async (_event, message: string, title?: string) => {
     const win = BrowserWindow.getFocusedWindow();
     if (!win) {

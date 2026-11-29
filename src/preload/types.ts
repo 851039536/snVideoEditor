@@ -74,7 +74,7 @@ export type WebPagePathEntry = {
  * 因此"接口声明了但没实现""实现与声明签名不一致"都会在 `npm run typecheck` 暴露。
  */
 export interface ElectronAPI {
-  // App info
+  // 应用信息
   getTempDir: () => Promise<string>;
   openFolder: (folderPath: string) => Promise<string>;
   openFile: (filePath: string) => Promise<string>;
@@ -82,7 +82,7 @@ export interface ElectronAPI {
   getDiskFree: (targetPath: string) => Promise<number | null>;
   getCommonPaths: () => Promise<{ desktop: string; downloads: string }>;
 
-  // File operations
+  // 文件操作
   selectVideoFiles: () => Promise<string[]>;
   selectSingleVideoFile: () => Promise<string | null>;
   selectDirectory: () => Promise<string | null>;
@@ -97,7 +97,7 @@ export interface ElectronAPI {
 
   selectAudioFiles: () => Promise<string[]>;
 
-  // Split/Merge
+  // 分割 / 合并
   splitVideo: (opts: { input: string; output: string; startTime: string; duration: string }) => Promise<boolean>;
 
   mergeVideos: (opts: { inputs: string[]; output: string }) => Promise<boolean>;
@@ -119,10 +119,10 @@ export interface ElectronAPI {
     sourceCodec?: string;
   }) => Promise<boolean>;
 
-  // Video meta & compress
+  // 视频元数据与压缩
   getVideoMeta: (filePath: string) => Promise<VideoMeta>;
 
-  // Audio meta
+  // 音频元数据
   getAudioMeta: (filePath: string) => Promise<AudioMeta>;
 
   compressVideo: (opts: {
@@ -153,7 +153,7 @@ export interface ElectronAPI {
     }[];
   }) => Promise<CompressBatchResult>;
 
-  // GIF conversion
+  // GIF 转换
   convertToGif: (opts: {
     input: string;
     output: string;
@@ -218,7 +218,7 @@ export interface ElectronAPI {
     }[];
   }) => Promise<BatchResult>;
 
-  // Crypto
+  // 加解密
   encryptFile: (opts: { input: string; output: string; password: string }) => Promise<boolean>;
 
   decryptFile: (opts: { input: string; output: string; password: string }) => Promise<boolean>;
@@ -235,10 +235,10 @@ export interface ElectronAPI {
 
   decryptForPlayback: (input: string, password: string, tempDir: string) => Promise<string>;
 
-  // Screenshot
+  // 截图
   captureScreenshot: (opts: { input: string; output: string; time: number }) => Promise<boolean>;
 
-  // Thumbnails
+  // 缩略图
   generateThumbnails: (opts: {
     input: string;
     outputDir: string;
@@ -248,7 +248,7 @@ export interface ElectronAPI {
     cols?: number;
   }) => Promise<{ spriteUrl: string; vttUrl: string; count: number; interval: number }>;
 
-  // TTS
+  // TTS（文字转语音）
   selectTextFiles: () => Promise<string[]>;
   scanTextFiles: (dirPath: string) => Promise<string[]>;
   ttsGetVoices: () => Promise<TtsVoicePreset[]>;
@@ -259,14 +259,14 @@ export interface ElectronAPI {
     rate: number;
   }) => Promise<BatchResult>;
 
-  // Progress
+  // 进度
   onProgress: (callback: (info: ProgressInfo) => void) => void;
   removeProgressListener: () => void;
 
-  // Cancel
+  // 取消
   cancelOperation: () => Promise<boolean>;
 
-  // Window controls
+  // 窗口控制
   windowMinimize: () => void;
   windowMaximize: () => void;
   windowClose: () => void;
@@ -274,12 +274,12 @@ export interface ElectronAPI {
   onMaximizeChange: (callback: (isMaximized: boolean) => void) => void;
   removeMaximizeChangeListener: () => void;
 
-  // File deletion
+  // 删除文件
   deleteFile: (filePath: string) => Promise<boolean>;
 
   getAvailableEncoders: () => Promise<string[]>;
 
-  // Download
+  // 下载（单文件直下）
   downloadVideo: (opts: { url: string; output: string; headers?: Record<string, string> }) => Promise<boolean>;
 
   fetchPageM3u8: (pageUrl: string) => Promise<{
@@ -291,7 +291,7 @@ export interface ElectronAPI {
 
   fetchM3u8Variants: (m3u8Url: string, headers?: Record<string, string>) => Promise<M3u8Variant[]>;
 
-  // Download queue
+  // 下载队列
   enqueueDownload: (opts: {
     url: string;
     output: string;
@@ -325,7 +325,7 @@ export interface ElectronAPI {
 
   removeQueueListeners: () => void;
 
-  // Download history
+  // 下载历史
   checkDownloadDuplicate: (fileName: string) => Promise<HistoryEntry | null>;
   getDownloadHistoryPath: () => Promise<string>;
   getDownloadHistory: () => Promise<HistoryEntry[]>;
@@ -338,6 +338,6 @@ export interface ElectronAPI {
   backupWebPagePaths: () => Promise<string | null>;
   restoreWebPagePaths: () => Promise<WebPagePathEntry[] | null>;
 
-  // Dialog
+  // 对话框
   confirmDialog: (message: string, title?: string) => Promise<boolean>;
 }

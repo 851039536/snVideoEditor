@@ -301,6 +301,12 @@ wrapOperation<Pick<BatchCryptoOptions, 'files' | 'password'>>(
 3. 提取后父文件是否反而更难读？——是 → 不要提取
 4. 这是同一问题的第 3 次出现吗？——不是 → 等到第 3 次再抽象
 
+## 文档
+
+- `docs/main-process-contracts.md`：操作锁语义 / 取消模型 / 进度事件 schema / IPC 通道命名四条隐含契约——改动对应代码必须同步该文档
+- `docs/encrypted-file-format.md`：`.enc` 字节级格式（与 SnPlayer 强制同源）
+- `docs/main-layer-optimization-plan.md`：主进程三层优化的清单与逐批执行记录（历史存档，新改动不必续写）
+
 ## 设计风格
 
 - 深色科技风（Dark Tech），支持一键切换浅色主题

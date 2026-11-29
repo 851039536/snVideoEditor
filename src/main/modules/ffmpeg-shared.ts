@@ -1,12 +1,13 @@
+// ffmpeg/ffprobe 二进制解析、子进程登记与 stderr 进度解析基础设施
 import { app } from 'electron'
 import { spawn, spawnSync, execSync, type ChildProcess } from 'child_process'
 import * as path from 'path'
 import * as fs from 'fs'
 
 /**
- * In packaged Electron apps, native binaries may be inside app.asar (unexecutable).
- * The real binary lives at app.asar.unpacked/... when electron-builder asarUnpack is used.
- * This function converts asar paths to their unpacked counterpart in packaged mode.
+ * 打包后的 Electron 应用里，原生二进制可能被打进 app.asar（不可执行）。
+ * 使用 asarUnpack 时真正的二进制位于 app.asar.unpacked/…，
+ * 本函数在打包模式下把 asar 路径换成对应的 unpacked 路径。
  */
 function unpackAsarPath(originalPath: string): string {
   if (!app.isPackaged) {
@@ -20,8 +21,8 @@ function unpackAsarPath(originalPath: string): string {
 }
 
 /**
- * Check if a binary file is actually executable.
- * On Windows, the file may exist but be blocked by security policy.
+ * 检查二进制是否真的可执行：
+ * Windows 上文件可能存在但被安全策略（杀软）拦截，需实跑一次 -version 验证。
  */
 function canExecute(binaryPath: string): boolean {
   if (!fs.existsSync(binaryPath)) {
@@ -42,7 +43,7 @@ function canExecute(binaryPath: string): boolean {
 }
 
 /**
- * Resolve ffmpeg binary path with multiple fallbacks.
+ * 按多级 fallback 解析 ffmpeg 路径（环境变量 → npm 包 → 上级 node_modules → 系统 PATH）。
  */
 function resolveFfmpegPath(): string {
   if (process.env.FFMPEG_PATH && fs.existsSync(process.env.FFMPEG_PATH)) {
@@ -56,7 +57,7 @@ function resolveFfmpegPath(): string {
       return pUnpacked
     }
   } catch {
-    // ignore
+    // 该候选不可用，继续下一级
   }
   const exeName = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
   const searchDirs = [__dirname, path.join(__dirname, '..'), path.join(__dirname, '..', '..'), process.cwd()]
@@ -77,7 +78,7 @@ function resolveFfmpegPath(): string {
       return sysPath
     }
   } catch {
-    // ignore
+    // 系统 PATH 中也没找到
   }
   throw new Error(
     `找不到可用的 FFmpeg。请安装 FFmpeg 并将其添加到 PATH，或设置 FFMPEG_PATH 环境变量。`
@@ -85,7 +86,7 @@ function resolveFfmpegPath(): string {
 }
 
 /**
- * Resolve ffprobe binary path with multiple fallbacks.
+ * 按多级 fallback 解析 ffprobe 路径（与 ffmpeg 同一套策略）。
  */
 function resolveFfprobePath(): string {
   if (process.env.FFPROBE_PATH && fs.existsSync(process.env.FFPROBE_PATH)) {

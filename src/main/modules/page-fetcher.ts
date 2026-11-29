@@ -27,13 +27,13 @@ export function fetchPageM3u8ViaBrowser(pageUrl: string): Promise<PageFetchResul
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
-        // Allow loading external resources (images, scripts)
+        // 允许加载外部资源（图片、脚本）
         images: true,
         javascript: true
       }
     })
 
-    // Hide from taskbar
+    // 不在任务栏显示
     win.setSkipTaskbar(true)
 
     const browserSession = win.webContents.session
@@ -56,7 +56,7 @@ export function fetchPageM3u8ViaBrowser(pageUrl: string): Promise<PageFetchResul
       })
       listenerAttached = true
     } catch {
-      // webRequest might not be available in all session configurations
+      // 某些 session 配置下 webRequest 不可用
     }
 
     /** 注册一个受 cleanup() 统一管理的定时器 */

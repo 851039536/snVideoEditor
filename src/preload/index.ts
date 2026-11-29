@@ -34,7 +34,7 @@ export type {
 
 // 编译期绑定：实现缺少或多出方法、签名不一致都会在 typecheck 报错
 const electronAPI: ElectronAPI = {
-  // App info
+  // 应用信息
   getTempDir: (): Promise<string> => ipcRenderer.invoke('app:getTempDir'),
 
   openFolder: (folderPath: string): Promise<string> => ipcRenderer.invoke('app:openFolder', folderPath),
@@ -47,7 +47,7 @@ const electronAPI: ElectronAPI = {
 
   getCommonPaths: (): Promise<{ desktop: string; downloads: string }> => ipcRenderer.invoke('app:getCommonPaths'),
 
-  // File operations
+  // 文件操作
   selectVideoFiles: (): Promise<string[]> => ipcRenderer.invoke('file:selectVideoFiles'),
 
   selectSingleVideoFile: (): Promise<string | null> => ipcRenderer.invoke('file:selectSingleVideoFile'),
@@ -74,7 +74,7 @@ const electronAPI: ElectronAPI = {
 
   selectAudioFiles: (): Promise<string[]> => ipcRenderer.invoke('file:selectAudioFiles'),
 
-  // Split/Merge
+  // 分割 / 合并
   splitVideo: (opts: { input: string; output: string; startTime: string; duration: string }): Promise<boolean> =>
     ipcRenderer.invoke('video:split', opts),
 
@@ -98,10 +98,10 @@ const electronAPI: ElectronAPI = {
     sourceCodec?: string;
   }): Promise<boolean> => ipcRenderer.invoke('video:batchSpeedMerge', opts),
 
-  // Video meta & compress
+  // 视频元数据与压缩
   getVideoMeta: (filePath: string): Promise<VideoMeta> => ipcRenderer.invoke('video:getMeta', filePath),
 
-  // Audio meta
+  // 音频元数据
   getAudioMeta: (filePath: string): Promise<AudioMeta> => ipcRenderer.invoke('audio:getMeta', filePath),
 
   compressVideo: (opts: {
@@ -132,7 +132,7 @@ const electronAPI: ElectronAPI = {
     }[];
   }): Promise<CompressBatchResult> => ipcRenderer.invoke('video:batchCompress', opts),
 
-  // GIF conversion
+  // GIF 转换
   convertToGif: (opts: {
     input: string;
     output: string;
@@ -197,7 +197,7 @@ const electronAPI: ElectronAPI = {
     }[];
   }): Promise<BatchResult> => ipcRenderer.invoke('video:batchConvertFormat', opts),
 
-  // Crypto
+  // 加解密
   encryptFile: (opts: { input: string; output: string; password: string }): Promise<boolean> =>
     ipcRenderer.invoke('crypto:encrypt', opts),
 
@@ -217,11 +217,11 @@ const electronAPI: ElectronAPI = {
   decryptForPlayback: (input: string, password: string, tempDir: string): Promise<string> =>
     ipcRenderer.invoke('video:decryptForPlayback', input, password, tempDir),
 
-  // Screenshot
+  // 截图
   captureScreenshot: (opts: { input: string; output: string; time: number }): Promise<boolean> =>
     ipcRenderer.invoke('video:screenshot', opts),
 
-  // Thumbnails
+  // 缩略图
   generateThumbnails: (opts: {
     input: string;
     outputDir: string;
@@ -232,7 +232,7 @@ const electronAPI: ElectronAPI = {
   }): Promise<{ spriteUrl: string; vttUrl: string; count: number; interval: number }> =>
     ipcRenderer.invoke('video:generateThumbnails', opts),
 
-  // TTS
+  // TTS（文字转语音）
   selectTextFiles: (): Promise<string[]> => ipcRenderer.invoke('file:selectTextFiles'),
 
   scanTextFiles: (dirPath: string): Promise<string[]> => ipcRenderer.invoke('file:scanTextFiles', dirPath),
@@ -248,7 +248,7 @@ const electronAPI: ElectronAPI = {
     rate: number;
   }): Promise<BatchResult> => ipcRenderer.invoke('tts:batchConvert', opts),
 
-  // Progress
+  // 进度
   onProgress: (callback: (info: ProgressInfo) => void): void => {
     ipcRenderer.removeAllListeners('operation:progress');
     ipcRenderer.on('operation:progress', (_event, data: ProgressInfo) => {
@@ -260,10 +260,10 @@ const electronAPI: ElectronAPI = {
     ipcRenderer.removeAllListeners('operation:progress');
   },
 
-  // Cancel
+  // 取消
   cancelOperation: (): Promise<boolean> => ipcRenderer.invoke('operation:cancel'),
 
-  // Window controls
+  // 窗口控制
   windowMinimize: (): void => {
     ipcRenderer.send('window:minimize');
   },
@@ -288,15 +288,15 @@ const electronAPI: ElectronAPI = {
     ipcRenderer.removeAllListeners('window:maximizeChange');
   },
 
-  // File deletion
+  // 删除文件
   deleteFile: (filePath: string): Promise<boolean> => ipcRenderer.invoke('file:delete', filePath),
 
   getAvailableEncoders: (): Promise<string[]> => ipcRenderer.invoke('ffmpeg:getAvailableEncoders'),
 
-  // Download
+  // 下载（单文件直下，兼容旧调用）
   /**
-   * @deprecated Legacy single-shot download channel. The UI now uses the download
-   * queue (enqueueDownload). Retained only for backward compatibility.
+   * @deprecated 旧版单文件下载通道。UI 已改用下载队列（enqueueDownload），
+   * 仅为向后兼容保留。
    */
   downloadVideo: (opts: { url: string; output: string; headers?: Record<string, string> }): Promise<boolean> =>
     ipcRenderer.invoke('video:download', opts),
@@ -315,7 +315,7 @@ const electronAPI: ElectronAPI = {
     headers?: Record<string, string>
   ): Promise<M3u8Variant[]> => ipcRenderer.invoke('video:fetchM3u8Variants', m3u8Url, headers),
 
-  // Download queue
+  // 下载队列
   enqueueDownload: (opts: {
     url: string;
     output: string;
@@ -364,7 +364,7 @@ const electronAPI: ElectronAPI = {
     ipcRenderer.removeAllListeners('download:queue-update');
   },
 
-  // Download history
+  // 下载历史
   checkDownloadDuplicate: (fileName: string): Promise<HistoryEntry | null> =>
     ipcRenderer.invoke('download:checkDuplicate', fileName),
 
@@ -389,7 +389,7 @@ const electronAPI: ElectronAPI = {
   // 返回还原后的条目数组，用户取消时返回 null
   restoreWebPagePaths: (): Promise<WebPagePathEntry[] | null> => ipcRenderer.invoke('webpaths:restore'),
 
-  // Dialog
+  // 对话框
   confirmDialog: (message: string, title?: string): Promise<boolean> =>
     ipcRenderer.invoke('dialog:confirm', message, title)
 };
