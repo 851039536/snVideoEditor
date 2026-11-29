@@ -337,6 +337,7 @@ R3 其余规范项（注释 / 日志 / 异常 / 接口 / 文档）
 - **为什么改**：`onBeforeRequest` 注册在 **session 级**且从不注销，闭包捕获了 `m3u8Urls`。每次打开网页解析都会在同一 session 上覆盖/累积监听器，导致：① 上一次的闭包数组永远不释放（内存泄漏）；② 连续两次解析时，上一次的 listener 可能仍在推 URL（串数据）。嵌套 `setTimeout`（`114-122`）在 cleanup 后仍会执行，虽然有 `resolved` 守卫，但会持有窗口引用。
 - **风险**：中。`webRequest.onBeforeRequest` 的注销方式是传 `null`，不同 Electron 版本行为需确认（31.x 支持）。若注销影响其他功能则改为给解析窗口单独的 `partition`。
 - **验证**：连续解析 3 个不同网页，每次结果只含该页的 m3u8；任务管理器观察内存不持续增长。
+  > 执行结论：已落地（第十一批）。`cleanup()` 现在统一清定时器 + `onBeforeRequest(null)` 注销 + 销毁窗口，成功/失败/超时三个出口都走 `succeed()` / `fail()`。实测「解析前 1 个监听器、解析后 0 个」，修复前是每解析一次 +1 且永不释放。
 
 ---
 
@@ -1079,3 +1080,58 @@ runner 的关键契约：
 ### 6. 下一批
 
 **R2-18（`page-fetcher`）** 是当前清单里唯一的真实缺陷项：`session.webRequest.onBeforeRequest` 注册后从不注销，`m3u8Urls` 随闭包泄漏，且连续两次网页解析会串数据。之后按价值排序：R2-05（二进制解析合一，需四种启动环境）、R2-04（六个文件选择器，需逐字核对文案）、R3-05（日志落盘，排查线上问题价值最高）。
+
+---
+
+## 第十一批（2026-11-29）：R2-18 —— `page-fetcher` 单出口与监听器注销
+
+**范围**：重写 `fetchPageM3u8ViaBrowser` 的收尾逻辑：成功/失败/超时统一出口，`cleanup()` 负责清定时器、注销 `webRequest` 监听、销毁窗口。
+
+### 1. 改了什么
+
+| 清单 ID | 文件 | 变更摘要 | 行数 |
+| --- | --- | --- | :--: |
+| R2-18 | `page-fetcher.ts` | 新增 `succeed()` / `fail()` 两个单出口，替代 4 处「`resolved = true` + `clearTimeout` + `cleanup` + `reject`」复制 | 163 → 180 |
+| R2-18 | `page-fetcher.ts` | `cleanup()` 增加 `session.webRequest.onBeforeRequest(null)` 注销（session 级监听器不会随窗口销毁消失） | — |
+| R2-18 | `page-fetcher.ts` | 所有 `setTimeout`（20s 超时、4s settle、1s 追加等待）改由 `later()` 登记到 `Set`，`cleanup()` 一并 `clearTimeout` | — |
+| R2-18 | `page-fetcher.ts` | `TIMEOUT_MS` / `SETTLE_MS` / `EXTRA_WAIT_MS` 提到模块级；文件补中文头注释；重复的 `m3u8Urls.includes` 判断收敛为 `collectUrl()` | — |
+
+### 2. 为什么
+
+1. **监听器真的在泄漏**：`onBeforeRequest` 是 **session 级**注册，`win.destroy()` 不会移除它，闭包因此一直持有 `m3u8Urls`、`win`、`timer`。每解析一次页面就多一个，直到应用退出。这不只是内存问题——第 N 次解析时，前 N−1 个监听器仍在向**已经 resolve 的**旧数组里推 URL。
+2. **三处收尾各写一遍**：`did-fail-load`、`loadURL().catch`、超时分支都手写「置位 + 清定时器 + 清理 + reject」，4s settle 里还嵌了两层 `setTimeout`，`cleanup()` 只管窗口、管不到这些定时器。
+3. **串数据的可能路径**：同一 session 上多个监听器同时回调，旧页面的 m3u8 可能被推入新页面的结果集（若旧监听器闭包仍存活）。
+
+### 3. 验证（stub 驱动，修复前后对照）
+
+用带 `webRequest` 计数的 Electron stub 驱动打包产物，两个连续解析场景：
+
+| 观测点 | 修复前（HEAD 版） | 修复后 |
+| --- | --- | --- |
+| 第一次解析运行中监听器数 | 1 | 1 |
+| 第一次解析成功返回后 | **1**（未注销） | **0** |
+| 第二次解析运行中 | **2**（累积） | 1 |
+| 第二次解析失败后 | **2** | **0** |
+| 窗口是否销毁 | 是 | 是 |
+| 成功返回内容 | urls/标题/Cookie 正常 | urls/标题/Cookie 正常（2 条 Cookie、错误码文案与改前一致） |
+
+静态检查：`npm run typecheck`（web+node）✅ 0 error、`--noUnusedLocals/--noUnusedParameters` ✅、esbuild 全量 bundle ✅。
+
+### 4. 偏差（3 处）
+
+1. **没有给解析窗口单独 `partition`**：清单给了「若注销影响其他功能就改独立 session」的退路。实测 Electron 31 的 `onBeforeRequest(listener | null)` 就是官方注销入口，且全仓仅这一处注册 `webRequest`（已 grep 确认），所以保持默认 session——独立 partition 会让页面丢失默认 session 的 Cookie，反而可能让需要登录/校验的站点解析失败。
+2. **Cookie 未按目标域名过滤**（R3-09 的 ②）：这是独立一项，涉及"哪些 Cookie 必须随 m3u8 请求一起带"的判断，留到 R3-09 一起做，本批不混。
+3. **`cleanup()` 里注销失败只吞掉**：与 `disposePath` 同策略，日志落盘统一等 R3-05；窗口销毁后即使监听器残留也不会再触发（没有新页面加载）。
+
+### 5. 风险与回归点
+
+| 等级 | 项 | 最小验证 |
+| :--: | --- | --- |
+| 中 | 注销是「清空该 session 全部 onBeforeRequest」 | 目前只有解析窗口注册；后续若新增其它 `webRequest` 监听，必须改成按 session 隔离（见偏差 1） |
+| 中 | 解析流程本身 | `npm run dev` → 下载页连续解析两个不同网页：各自结果只含本页 m3u8，第二次不出现第一次的地址 |
+| 低 | 超时文案 | 解析一个抓不到 m3u8 的页面，20s 后仍给出「未能从页面 … 提取到 m3u8 地址（超时）」及两条建议 |
+| 低 | 加载失败文案 | 输入不存在的域名，提示仍为「页面加载失败: … (错误码: -105)」 |
+
+### 6. 下一批
+
+按剩余价值排序：**R3-05（日志落盘）**——它是"用户机器上能不能定位问题"的基础设施，且 `disposePath` / `cleanup` / 各 `catch {}` 都在等它接上一处统一留痕；之后 **R2-05**（二进制解析合一，需四种启动环境各验一次）、**R2-04**（六个文件选择器，文案逐字核对）。高风险三件套（R2-15 / R2-17 / R2-10）建议各占一批。
