@@ -49,7 +49,26 @@ import {
   selectAudioFiles
 } from './modules/file';
 import { getTtsVoices, previewVoice, batchSynthesize, cancelTts } from './modules/tts';
+import type { BatchTtsOptions } from './modules/tts';
 import { getTempClipsDir, clearTempClipsDir } from './modules/temp-paths';
+import type {
+  SplitOptions,
+  MergeOptions,
+  SpeedChangeOptions,
+  BatchSpeedOptions,
+  CompressOptions,
+  BatchCompressOptions,
+  GifOptions,
+  BatchGifOptions,
+  ColorAdjustOptions,
+  BatchColorAdjustOptions,
+  ConvertOptions,
+  BatchConvertOptions,
+  ScreenshotOptions,
+  ThumbnailSpriteOptions
+} from './modules/ffmpeg';
+import type { CryptoOptions, BatchCryptoOptions } from './modules/crypto';
+import type { DownloadOptions } from './modules/download';
 import type { ProgressInfo } from '../preload/index';
 
 function createWindow(): void {
@@ -111,21 +130,28 @@ type ProgressData = {
 };
 
 /**
- * Register an IPC handler that acquires the operation lock, forwards progress
- * events, and always releases the lock in `finally`.
+ * 注册操作类 IPC handler：获取操作锁 → 注入 onProgress 转发进度 → 无论成败都释放锁。
+ * 调用方只需传「通道 + 锁标识 + 进度类型 + 业务函数」，不再手写 try/finally 与进度透传。
+ *
+ * 注意：executor 必须 await 完成（`return await executor(...)`），否则 finally 会在操作
+ * 启动后立刻释放锁，导致并发操作不受控。
  */
-function wrapOperation<TOpts>(
+function wrapOperation<TOpts extends object>(
   channel: string,
   lockType: string,
   progressType: ProgressInfo['type'],
-  executor: (opts: TOpts, onProgress: (data: ProgressData) => void) => Promise<unknown>,
+  executor: (opts: TOpts & { onProgress: (data: ProgressData) => void }) => Promise<unknown>,
   timeoutMs?: number
 ): void {
   ipcMain.handle(channel, async (event, opts: TOpts) => {
     acquireLock(lockType, timeoutMs);
     try {
-      return executor(opts, (data) => {
-        sendProgress(event, { ...data, type: progressType });
+      // 必须 await：直接 return 会让 finally 立刻执行，锁形同虚设
+      return await executor({
+        ...opts,
+        onProgress: (data) => {
+          sendProgress(event, { ...data, type: progressType });
+        }
       });
     } finally {
       releaseLock();
@@ -186,35 +212,32 @@ function registerFileHandlers(): void {
 
 // Split/Merge handlers
 function registerSplitMergeHandlers(): void {
-  wrapOperation<{
-    input: string;
-    output: string;
-    startTime: string;
-    duration: string;
-  }>('video:split', 'split', 'split', (opts, onProgress) => splitVideo({ ...opts, onProgress }));
-
-  wrapOperation<{ inputs: string[]; output: string }>('video:merge', 'merge', 'merge', (opts, onProgress) =>
-    mergeVideos({ ...opts, onProgress })
+  wrapOperation<Pick<SplitOptions, 'input' | 'output' | 'startTime' | 'duration'>>(
+    'video:split',
+    'split',
+    'split',
+    splitVideo
   );
+
+  wrapOperation<Pick<MergeOptions, 'inputs' | 'output'>>('video:merge', 'merge', 'merge', mergeVideos);
 
   ipcMain.handle('audio:getMeta', async (_event, filePath: string) => {
     return getAudioMeta(filePath);
   });
 
-  wrapOperation<{
-    input: string; output: string;
-    startTime: number; duration: number; speed: number
-  }>('video:speed', 'speed', 'speed', (opts, onProgress) =>
-    changeSpeed({ ...opts, onProgress })
+  wrapOperation<Pick<SpeedChangeOptions, 'input' | 'output' | 'startTime' | 'duration' | 'speed'>>(
+    'video:speed',
+    'speed',
+    'speed',
+    changeSpeed
   );
 
-  wrapOperation<{
-    input: string; output: string;
-    segments: { id: string; startSec: number; endSec: number; duration: number; speed: number }[];
-    sourceDuration: number; sourceCodec?: string
-  }>('video:batchSpeedMerge', 'speed', 'speed', (opts, onProgress) =>
-    batchSpeedMerge({ ...opts, onProgress }),
-    600000 // 10min 超时：多段重编码 + 合并耗时较长，对齐 batchConvertFormat/tts 先例
+  wrapOperation<Pick<BatchSpeedOptions, 'input' | 'output' | 'segments' | 'sourceDuration' | 'sourceCodec'>>(
+    'video:batchSpeedMerge',
+    'speed',
+    'speed',
+    batchSpeedMerge,
+    600000 // 10min 租期：多段重编码 + 合并耗时较长，对齐 batchConvertFormat/tts 先例
   );
 }
 
@@ -224,106 +247,69 @@ function registerCompressHandlers(): void {
     return getVideoMeta(filePath);
   });
 
-  wrapOperation<{
-    input: string;
-    output: string;
-    crf: number;
-    resolution: string;
-    bitrate: string;
-    codec: string;
-    audioBitrate?: string;
-    preset?: string;
-    nvencPreset?: string;
-    twoPass?: boolean;
-  }>('video:compress', 'compress', 'compress', (opts, onProgress) => compressVideo({ ...opts, onProgress }));
+  wrapOperation<
+    Pick<
+      CompressOptions,
+      'input' | 'output' | 'crf' | 'resolution' | 'bitrate' | 'codec' | 'audioBitrate' | 'preset' | 'nvencPreset' | 'twoPass'
+    >
+  >('video:compress', 'compress', 'compress', compressVideo);
 
-  wrapOperation<{
-    files: {
-      input: string;
-      output: string;
-      crf: number;
-      resolution: string;
-      bitrate: string;
-      codec: string;
-      audioBitrate?: string;
-      preset?: string;
-      nvencPreset?: string;
-      twoPass?: boolean;
-    }[];
-  }>('video:batchCompress', 'compress', 'compress', (opts, onProgress) => batchCompress({ ...opts, onProgress }));
+  wrapOperation<Pick<BatchCompressOptions, 'files'>>(
+    'video:batchCompress',
+    'compress',
+    'compress',
+    batchCompress
+  );
 }
 
 // GIF conversion handlers
 function registerGifHandlers(): void {
-  wrapOperation<{
-    input: string;
-    output: string;
-    fps: number;
-    width: number;
-    quality: 'high' | 'medium' | 'low';
-    startTime?: number;
-    duration?: number;
-    loop: number;
-    speed?: number;
-  }>('video:convertToGif', 'gif', 'gif', (opts, onProgress) => convertToGif({ ...opts, onProgress }));
+  wrapOperation<
+    Pick<
+      GifOptions,
+      'input' | 'output' | 'fps' | 'width' | 'quality' | 'startTime' | 'duration' | 'loop' | 'speed'
+    >
+  >('video:convertToGif', 'gif', 'gif', convertToGif);
 
-  wrapOperation<{
-    files: {
-      input: string;
-      output: string;
-      fps: number;
-      width: number;
-      quality: 'high' | 'medium' | 'low';
-      startTime?: number;
-      duration?: number;
-      loop: number;
-      speed?: number;
-    }[];
-  }>('video:batchConvertToGif', 'gif', 'gif', (opts, onProgress) => batchConvertToGif({ ...opts, onProgress }));
+  wrapOperation<Pick<BatchGifOptions, 'files'>>(
+    'video:batchConvertToGif',
+    'gif',
+    'gif',
+    batchConvertToGif
+  );
 }
 
 // 色彩调整 handlers
 function registerColorHandlers(): void {
-  wrapOperation<{
-    input: string;
-    output: string;
-    brightness: number;
-    contrast: number;
-    saturation: number;
-    temperature: number;
-  }>('video:adjustColor', 'color', 'color', (opts, onProgress) => adjustColor({ ...opts, onProgress }));
+  wrapOperation<
+    Pick<ColorAdjustOptions, 'input' | 'output' | 'brightness' | 'contrast' | 'saturation' | 'temperature'>
+  >('video:adjustColor', 'color', 'color', adjustColor);
 
-  wrapOperation<{
-    files: {
-      input: string;
-      output: string;
-      brightness: number;
-      contrast: number;
-      saturation: number;
-      temperature: number;
-    }[];
-  }>('video:batchAdjustColor', 'color', 'color', (opts, onProgress) => batchAdjustColor({ ...opts, onProgress }));
+  wrapOperation<Pick<BatchColorAdjustOptions, 'files'>>(
+    'video:batchAdjustColor',
+    'color',
+    'color',
+    batchAdjustColor
+  );
 }
 
 // 格式转换 handlers
 function registerConvertHandlers(): void {
-  wrapOperation<{
-    input: string;
-    output: string;
-    targetFormat: string;
-    copy: boolean;
-  }>('video:convertFormat', 'convert', 'convert', (opts, onProgress) =>
-    convertFormat({ ...opts, onProgress }), 300000);
+  wrapOperation<Pick<ConvertOptions, 'input' | 'output' | 'targetFormat' | 'copy'>>(
+    'video:convertFormat',
+    'convert',
+    'convert',
+    convertFormat,
+    300000
+  );
 
-  wrapOperation<{
-    files: {
-      input: string;
-      output: string;
-      targetFormat: string;
-      copy: boolean;
-    }[];
-  }>('video:batchConvertFormat', 'convert', 'convert', (opts, onProgress) =>
-    batchConvertFormat({ ...opts, onProgress }), 600000);
+  wrapOperation<Pick<BatchConvertOptions, 'files'>>(
+    'video:batchConvertFormat',
+    'convert',
+    'convert',
+    batchConvertFormat,
+    600000
+  );
 }
 
 // Encryption/Decryption handlers
@@ -331,35 +317,35 @@ function registerCryptoHandlers(): void {
   // 加解密可能处理超大文件，给足锁租期，避免 30s 默认值在任务运行中提前解锁
   const CRYPTO_OPERATION_TIMEOUT_MS = 30 * 60 * 1000;
 
-  wrapOperation<{ input: string; output: string; password: string }>(
+  wrapOperation<Pick<CryptoOptions, 'input' | 'output' | 'password'>>(
     'crypto:encrypt',
     'crypto',
     'encrypt',
-    (opts, onProgress) => encryptFile({ ...opts, onProgress }),
+    encryptFile,
     CRYPTO_OPERATION_TIMEOUT_MS
   );
 
-  wrapOperation<{ input: string; output: string; password: string }>(
+  wrapOperation<Pick<CryptoOptions, 'input' | 'output' | 'password'>>(
     'crypto:decrypt',
     'crypto',
     'decrypt',
-    (opts, onProgress) => decryptFile({ ...opts, onProgress }),
+    decryptFile,
     CRYPTO_OPERATION_TIMEOUT_MS
   );
 
-  wrapOperation<{ files: { input: string; output: string }[]; password: string }>(
+  wrapOperation<Pick<BatchCryptoOptions, 'files' | 'password'>>(
     'crypto:batchEncrypt',
     'crypto',
     'encrypt',
-    (opts, onProgress) => batchProcessFiles(true, { ...opts, onProgress }),
+    (opts) => batchProcessFiles(true, opts),
     CRYPTO_OPERATION_TIMEOUT_MS
   );
 
-  wrapOperation<{ files: { input: string; output: string }[]; password: string }>(
+  wrapOperation<Pick<BatchCryptoOptions, 'files' | 'password'>>(
     'crypto:batchDecrypt',
     'crypto',
     'decrypt',
-    (opts, onProgress) => batchProcessFiles(false, { ...opts, onProgress }),
+    (opts) => batchProcessFiles(false, opts),
     CRYPTO_OPERATION_TIMEOUT_MS
   );
 }
@@ -370,23 +356,16 @@ function registerPlayerHandlers(): void {
     return decryptForPlayback(input, password, tempDir);
   });
 
-  wrapOperation<{ input: string; output: string; time: number }>(
+  wrapOperation<Pick<ScreenshotOptions, 'input' | 'output' | 'time'>>(
     'video:screenshot',
     'screenshot',
     'screenshot',
-    (opts, onProgress) => captureScreenshot({ ...opts, onProgress })
+    captureScreenshot
   );
 
-  wrapOperation<{
-    input: string;
-    outputDir: string;
-    thumbWidth?: number;
-    thumbHeight?: number;
-    interval?: number;
-    cols?: number;
-  }>('video:generateThumbnails', 'thumbnail', 'thumbnail', (opts, onProgress) =>
-    generateThumbnailSprite({ ...opts, onProgress })
-  );
+  wrapOperation<
+    Pick<ThumbnailSpriteOptions, 'input' | 'outputDir' | 'thumbWidth' | 'thumbHeight' | 'interval' | 'cols'>
+  >('video:generateThumbnails', 'thumbnail', 'thumbnail', generateThumbnailSprite);
 }
 
 // Download handlers (queue-based)
@@ -476,12 +455,13 @@ function registerDownloadHandlers(): void {
     queueManager.setConcurrency(n);
   });
 
-  // Original single-download channel: redirect to queue (backward compat)
-  wrapOperation<{
-    url: string;
-    output: string;
-    headers?: Record<string, string>;
-  }>('video:download', 'download', 'download', (opts, onProgress) => downloadM3u8({ ...opts, onProgress }));
+  // 原始单文件下载通道：保留向后兼容（新 UI 走下载队列）
+  wrapOperation<Pick<DownloadOptions, 'url' | 'output' | 'headers'>>(
+    'video:download',
+    'download',
+    'download',
+    downloadM3u8
+  );
 
   // Page fetch (not wrapped — no ffmpeg involvement)
   ipcMain.handle('video:fetchPageM3u8Browser', async (_event, pageUrl: string) => {
@@ -646,14 +626,12 @@ function registerTtsHandlers(): void {
     return scanTextFiles(dirPath);
   });
 
-  wrapOperation<{ files: { input: string; output: string }[]; voice: string; rate: number }>(
+  wrapOperation<Pick<BatchTtsOptions, 'files' | 'voice' | 'rate'>>(
     'tts:batchConvert',
     'tts',
     'tts',
-    (opts, onProgress) => {
-      return batchSynthesize({ ...opts, onProgress });
-    },
-    600000 // 10 minutes timeout for batch TTS
+    batchSynthesize,
+    600000 // 10min 租期：批量合成耗时较长
   );
 }
 

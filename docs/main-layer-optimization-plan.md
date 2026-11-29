@@ -788,3 +788,68 @@ runner 的关键契约：
 ### 6. 下一批
 
 **R2-07（wrapOperation 泛型 + 10 处 `{...opts, onProgress}`）**，它与本批同属编排层、改动面集中在 `main/index.ts`。之后的 **R2-08（进度契约统一）** 会动 `eta` 语义与 8 处渲染读点，建议单独一批并分两步走（先加新字段双写，再切读）。
+
+---
+
+## 第六批（2026-11-29）：R2-07 —— wrapOperation 泛型与 IPC 契约收敛
+
+**范围**：20 处 `wrapOperation` 的内联 opts 类型与样板 lambda 收敛；过程中发现并修复了锁在操作开始时就释放的缺陷。
+
+### 1. 改了什么
+
+| 清单 ID | 文件 | 变更摘要 |
+| --- | --- | --- |
+| R2-07 | `main/index.ts` | 20 处内联 opts 类型 → `Pick<XOptions, …>`（从模块导入 14 个 Options 类型）；`(opts, onProgress) => fn({ ...opts, onProgress })` 全部消除，业务函数直接作为 executor（crypto 批量保留一个 `(opts) => batchProcessFiles(true, opts)` 适配） |
+| R2-07 | `main/index.ts` | `wrapOperation` 签名改为 `executor: (opts: TOpts & { onProgress }) => Promise<unknown>`，由包装器注入 onProgress |
+| 顺带修复 | `main/index.ts` | `return executor(...)` → `return await executor(...)`（原因见 2.3） |
+| 顺带修复 | `lock.ts` | 忙碌错误文案改为「已有操作 "x" 正在运行，请等待其完成后再试」；删除 `LockTimeoutError` 里已无意义的 `timeoutMs` 参数 |
+
+结果：`main/index.ts` 763 → 741 行，`{ ...opts, onProgress }` 残留 **0** 处，`wrapOperation<` 共 21 处（20 调用 + 1 定义）。
+
+### 2. 为什么
+
+1. **同一个入参形状被抄了三遍**：模块里的 `*Options`、`main/index.ts` 的内联类型、`preload` 的请求类型。改字段要改三处，漏一处就出现"渲染端能传、主进程收不到"的静默错误。现在 IPC 边界只用 `Pick` 声明「允许哪些字段」，形状由模块定义唯一决定。
+2. **`(opts, onProgress) => fn({ ...opts, onProgress })` 是纯噪音**：新增一个通道就要抄一遍，且容易漏掉 `onProgress` 注入。
+3. **发现一个实际缺陷（此前清单未列）**：原实现
+   ```ts
+   try { return executor(opts, onProgress) } finally { releaseLock() }
+   ```
+   在 async 函数里 `return` 一个 Promise **不会等待它**，`finally` 立即执行 → 锁在操作刚启动时就被释放。也就是说 AGENTS 要求的「同一时刻只允许一个操作」实际从未生效，全部操作是并发的：`currentProc` 互相覆盖、进度事件互相串、取消时可能 kill 错进程。
+
+### 3. 验证
+
+| 检查项 | 结果 |
+| --- | --- |
+| `npm run typecheck`（web + node） | ✅ 0 error |
+| `--noUnusedLocals --noUnusedParameters` | ✅ 0 error |
+| esbuild 全量 bundle `src/main/index.ts` | ✅ 成功 |
+| **锁语义单元验证**（esbuild 打包 `lock.ts` + 模拟 wrapOperation，无需 Electron） | ✅ 见下 |
+
+锁验证输出（真实运行）：
+
+| 断言 | 结果 |
+| --- | --- |
+| executor 未结束时第二次加锁 | ✅ 被拒：`已有操作 "op-a" 正在运行，请等待其完成后再试` |
+| 期间 `getActiveOperationType()` | ✅ `op-a`（锁确实被持有） |
+| 第一个操作完成后再次加锁 | ✅ 成功 |
+| 旧写法（不 await）对照 | ✅ `released before finish=true` —— 确认缺陷存在且已修复 |
+
+### 4. 行为变化（需要你知道）
+
+1. **第二个操作不再并发执行，而是立即报错**「已有操作 "compress" 正在运行，请等待其完成后再试」。这是 AGENTS 期望的语义，但以前实际是"双开"（虽然会互相干扰）。长任务运行期间切页点操作会看到这个提示。
+2. **预览类操作（截图 / 缩略图）也共用这把全局锁**：任务运行期间生成缩略图或截图会失败。播放器侧对缩略图失败已有 `console.warn` 兜底，页面不会卡死。若这个体验不可接受，正确做法是在 R2-11 里把预览操作改成「不占全局锁 + 独立进程引用」，而不是回退本次修复。
+3. 错误消息里的操作类型仍是英文代号（`compress` / `split`），可读性一般，留给 R3-06 统一映射中文名。
+
+### 5. 风险与回归点
+
+| 等级 | 项 | 最小验证 |
+| :--: | --- | --- |
+| 高 | 并发行为变化 | 长任务运行中切页点另一个操作：提示可读、原任务不受影响、任务结束后能正常发起新操作 |
+| 中 | 缩略图 / 截图在任务运行中失败 | 播放器打开视频时若恰有任务在跑，确认页面仍可用（有 warn 日志、不卡死） |
+| 低 | 租期到期自动释放仍会让超长任务脱锁 | 加密 >30min / 变速 >10min 的场景属既有行为，R2-11 一并解决（自动释放时同时 abort） |
+
+> 本批无法用 e2e 覆盖：`wrapOperation` 依赖 Electron 的 `ipcMain`。锁修复已用单元脚本证明，IPC 层请按上表在真实应用里点两次验证。
+
+### 6. 下一批
+
+二选一：**R2-11（锁语义：归属 token + 租期到期时中止操作 + 预览操作独立）** 现在更有价值——本次修复把锁真正启用后，R2-11 要解决的问题（长任务脱锁、释放无归属）才变成真实风险；或者继续 **R2-08（进度契约 `eta` 语义统一）**。建议先 R2-11，因为并发/取消是全项目最贵的故障面。

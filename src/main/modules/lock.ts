@@ -8,9 +8,13 @@ let lockTimeoutId: ReturnType<typeof setTimeout> | null = null
 /** Default lock timeout in milliseconds (30 seconds) */
 const DEFAULT_LOCK_TIMEOUT = 30000
 
+/**
+ * 操作锁被占用时抛出（注意：本模块不排队等待，第二个操作会立即失败）。
+ * 名称沿用历史命名，语义已由「等待超时」修正为「操作正忙」；重命名留待锁语义整体重构。
+ */
 export class LockTimeoutError extends Error {
-  constructor(operationType: string, timeoutMs: number) {
-    super(`操作 "${operationType}" 锁等待超时 (${timeoutMs / 1000}s)，可能有其他操作正在运行`)
+  constructor(operationType: string) {
+    super(`已有操作 "${operationType}" 正在运行，请等待其完成后再试`)
     this.name = 'LockTimeoutError'
   }
 }
@@ -23,7 +27,7 @@ export class LockTimeoutError extends Error {
  */
 export function acquireLock(type: string, timeoutMs: number = DEFAULT_LOCK_TIMEOUT): void {
   if (isProcessing) {
-    throw new LockTimeoutError(activeOperationType || type, timeoutMs)
+    throw new LockTimeoutError(activeOperationType || type)
   }
   isProcessing = true
   activeOperationType = type
