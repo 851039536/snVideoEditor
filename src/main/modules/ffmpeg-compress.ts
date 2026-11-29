@@ -6,7 +6,10 @@ import { resetCancelled, isGpuCodec, isVp9Codec } from './ffmpeg-shared'
 import { runFfmpeg } from './ffmpeg-runner'
 import { runBatch } from './batch-runner'
 import { disposePath } from './fs-utils'
+import { createLogger } from './logger'
 import type { CompressBatchResult, CompressFallback } from '@shared/batch'
+
+const logger = createLogger('compress')
 
 /**
  * 从 ffmpeg stderr 中提取可行动的错误行（优先编码器/驱动错误，退化时取尾部非进度行）。
@@ -258,7 +261,7 @@ export function compressVideo(opts: CompressOptions): Promise<boolean> {
 
       const fallbackToCpu = async (err: unknown): Promise<void> => {
         const msg2 = err instanceof Error ? err.message : String(err)
-        console.warn('[Compress] NVENC 驱动不兼容，自动回退 libx264:', msg2.slice(0, 200))
+        logger.warn('NVENC 驱动不兼容，自动回退 libx264：', msg2.slice(0, 200))
         if (opts.onFallback) {
           opts.onFallback(opts.codec, 'libx264')
         }
@@ -287,7 +290,7 @@ export function compressVideo(opts: CompressOptions): Promise<boolean> {
 
         if (gpuPipelineErrorPattern.test(msg)) {
           // Level 2: GPU pipeline unavailable (no CUDA / no scale_cuda), retry NVENC with software decode
-          console.warn('[Compress] GPU 流水线不可用，回退软件解码 + NVENC:', msg.slice(0, 200))
+          logger.warn('GPU 流水线不可用，回退软件解码 + NVENC：', msg.slice(0, 200))
           try {
             const ok2 = await doSinglePass(opts, 'software')
             if (!ok2) { resolve(false); return }

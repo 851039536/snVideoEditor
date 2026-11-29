@@ -3,6 +3,9 @@ import { net } from 'electron'
 import { URL } from 'url'
 import { downloadViaChromium } from './chromium-downloader'
 import { DEFAULT_UA } from './download-shared'
+import { createLogger } from './logger'
+
+const logger = createLogger('download')
 
 export interface DownloadOptions {
   url: string
@@ -92,8 +95,9 @@ export async function fetchM3u8Variants(
     if (!resp.ok) { return [] }
     const text = await resp.text()
     return parseMasterPlaylist(text, m3u8Url)
-  } catch {
-    // Silently return empty on any error — caller will try direct download
+  } catch (e) {
+    // 解析失败时返回空表，由调用方降级为直接下载；留痕便于排查「清晰度列表为空」
+    logger.debug('清晰度解析失败，降级为直接下载：', m3u8Url, e)
     return []
   }
 }

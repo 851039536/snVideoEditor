@@ -1,6 +1,9 @@
 // 主进程统一 JSON 持久化工具：安全读（损坏改名保留现场 + 归一化）与原子写
 import * as fs from 'fs'
 import { disposePath } from './fs-utils'
+import { createLogger } from './logger'
+
+const logger = createLogger('json-persist')
 
 /** 安全读取结果：解析/校验失败时返回 fallback，并附错误说明与损坏文件备份路径 */
 export interface JsonLoadResult<T> {
@@ -62,7 +65,8 @@ function backupInvalidFile(filePath: string): string | undefined {
   try {
     fs.renameSync(filePath, target)
     return target
-  } catch {
+  } catch (e) {
+    logger.debug('损坏文件备份失败：', filePath, e)
     return undefined
   }
 }

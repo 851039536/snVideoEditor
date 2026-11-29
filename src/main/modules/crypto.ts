@@ -6,7 +6,10 @@ import * as path from 'path'
 import { pipeline } from 'stream/promises'
 import { formatSpeed } from '@shared/format'
 import { runBatch } from './batch-runner'
+import { createLogger } from './logger'
 import type { BatchResult } from '@shared/batch'
+
+const logger = createLogger('crypto')
 
 export interface CryptoProgressCallback {
   (data: {
@@ -149,8 +152,9 @@ function createProgressReporter(
 async function removePartFile(partPath: string): Promise<void> {
   try {
     await fs.promises.rm(partPath, { force: true })
-  } catch {
-    // 清理失败不覆盖原始错误
+  } catch (e) {
+    // 清理失败不覆盖原始错误，但要留痕（SN_DEBUG=1 可见）
+    logger.debug('删除 .part 文件失败：', partPath, e)
   }
 }
 

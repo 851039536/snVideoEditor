@@ -2,6 +2,9 @@
 import { app } from 'electron'
 import * as path from 'path'
 import { readJsonFile, writeJsonFileAtomic } from './json-persist'
+import { createLogger } from './logger'
+
+const logger = createLogger('download-history')
 
 /** 历史条目上限：超出时丢弃最旧记录，避免文件无限膨胀 */
 const MAX_HISTORY_SIZE = 500
@@ -75,7 +78,7 @@ export class DownloadHistoryManager {
     }
     const result = readJsonFile<HistoryEntry[]>(this.filePath, [], parseHistoryFile)
     if (result.error) {
-      console.warn('[download-history] 历史文件读取失败：', result.error)
+      logger.warn('历史文件读取失败：', result.error)
     }
     this.cache = result.data
     return this.cache
@@ -86,7 +89,7 @@ export class DownloadHistoryManager {
     try {
       writeJsonFileAtomic(this.filePath, { entries })
     } catch (e) {
-      console.warn('[download-history] 历史写入失败：', e instanceof Error ? e.message : e)
+      logger.warn('历史写入失败：', e)
     }
   }
 }

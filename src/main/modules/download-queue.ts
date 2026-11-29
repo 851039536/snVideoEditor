@@ -7,8 +7,11 @@ import { DownloadHistoryManager } from './download-history'
 import { loadQueueFile, saveQueueFile, DEFAULT_DOWNLOAD_FILE_NAME } from './download-queue-persist'
 import { killFfmpegProc } from './ffmpeg-shared'
 import { ensureDir, disposePath } from './fs-utils'
+import { createLogger } from './logger'
 import { formatDuration } from '@shared/time'
 import type { ChildProcess } from 'child_process'
+
+const logger = createLogger('download-queue')
 
 /** Maximum number of items allowed in the download queue. */
 const MAX_QUEUE_SIZE = 100
@@ -291,7 +294,7 @@ export class DownloadQueueManager {
     try {
       saveQueueFile(this.getQueueFilePath(), this.items, this.concurrency)
     } catch (e) {
-      console.warn('[download-queue] 队列写入失败：', e instanceof Error ? e.message : e)
+      logger.warn('队列写入失败：', e)
     }
   }
 
@@ -299,7 +302,7 @@ export class DownloadQueueManager {
   loadFromDisk(): void {
     const result = loadQueueFile(this.getQueueFilePath())
     if (result.error) {
-      console.warn('[download-queue] 队列文件读取失败：', result.error)
+      logger.warn('队列文件读取失败：', result.error)
     }
 
     // 恢复上次设置的并发数（解析时已钳位 1-8，缺失时保持当前值）
@@ -495,7 +498,11 @@ export class DownloadQueueManager {
           // Append to download history
           try {
             let fileSize: number | undefined
-            try { fileSize = fs.statSync(item.output).size } catch { /* ignore */ }
+            try {
+              fileSize = fs.statSync(item.output).size
+            } catch (e) {
+              logger.debug('读取产物大小失败：', item.output, e)
+            }
             DownloadHistoryManager.getInstance().addEntry({
               fileName: item.fileName,
               url: item.url,
@@ -503,7 +510,9 @@ export class DownloadQueueManager {
               completedAt: Date.now(),
               fileSize
             })
-          } catch { /* silently ignore history write failures */ }
+          } catch (e) {
+            logger.warn('写入下载历史失败：', e)
+          }
         }
       })
       .catch((e) => {
@@ -511,6 +520,7 @@ export class DownloadQueueManager {
         if (item.status === 'downloading' || item.status === 'merging') {
           item.status = 'failed'
           item.error = cleanError(e)
+          logger.debug('下载项失败：', item.id, item.error)
           // Keep cacheDir intact for resume on retry (don't delete partial segments)
         }
       })

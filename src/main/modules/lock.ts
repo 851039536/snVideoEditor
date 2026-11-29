@@ -3,6 +3,9 @@
 // 两个关键语义：
 //   1. 归属校验：release() 只能释放自己持有的锁，旧操作的 finally 不会误释放新操作的锁；
 //   2. 租期兜底：租期到期视为操作已失控，先回调中止该操作，再强制释放锁（避免永久锁死全部功能）。
+import { createLogger } from './logger'
+
+const logger = createLogger('lock')
 
 /** 默认租期 30s：超过此时间仍未释放视为异常，中止并解锁 */
 const DEFAULT_LEASE_MS = 30_000
@@ -57,11 +60,11 @@ export function acquireLock(type: string, opts: AcquireLockOptions = {}): LockHa
     if (!state.held || current !== state) {
       return
     }
-    console.warn(`[lock] 操作 "${state.type}" 超过租期 (${leaseMs / 1000}s)，已强制中止并释放锁`)
+    logger.warn(`操作 "${state.type}" 超过租期 (${leaseMs / 1000}s)，已强制中止并释放锁`)
     try {
       opts.onLeaseExpired?.()
     } catch (e) {
-      console.warn('[lock] 租期到期回调执行失败：', e instanceof Error ? e.message : e)
+      logger.warn('租期到期回调执行失败：', e)
     }
     releaseState(state)
   }, leaseMs)

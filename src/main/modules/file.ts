@@ -1,9 +1,13 @@
+// 文件对话框与目录扫描：选择器、扫描、文件信息与路径生成
 import { dialog, BrowserWindow } from 'electron'
 import * as fs from 'fs'
 import * as path from 'path'
 import { formatSize } from '@shared/format'
 import { secondsToHMS } from '@shared/time'
 import { VIDEO_EXTENSIONS, AUDIO_EXTENSIONS, TEXT_EXTENSIONS, ENCRYPTED_EXTENSION } from '@shared/mediaExt'
+import { createLogger } from './logger'
+
+const logger = createLogger('file')
 
 export interface FileFilter {
   name: string
@@ -209,7 +213,9 @@ function scanFiles(dirPath: string, exts: Set<string>): string[] {
     let entries: fs.Dirent[]
     try {
       entries = fs.readdirSync(currentPath, { withFileTypes: true })
-    } catch {
+    } catch (e) {
+      // 无权限 / 目录刚好被删除：跳过该目录，但要留痕（SN_DEBUG=1 可见）
+      logger.debug('目录读取失败，已跳过：', currentPath, e)
       return
     }
     for (const entry of entries) {

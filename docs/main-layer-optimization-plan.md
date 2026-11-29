@@ -389,6 +389,7 @@ R3 其余规范项（注释 / 日志 / 异常 / 接口 / 文档）
 - **为什么改**：现在出问题时用户机器上**没有任何可回收的日志**——所有 `catch {}` 都是黑洞。而 `console.warn` 在打包后的 Windows 应用里等于"丢失"（无终端）。这是"排查成本"的核心问题，比格式重要。
 - **风险**：低-中。注意**不要**把 `headers`（含 Cookie）、`password`、完整文件路径写进日志（用户隐私）；建议 logger 自带一层敏感字段脱敏。日志文件需有轮转上限（如 5MB × 3）。
 - **验证**：故意让队列文件损坏，确认日志文件里有可读的错误说明与备份路径。
+  > 执行结论：已落地（第十二批）。新增 `modules/logger.ts`（`createLogger(scope)`，5MB × 3 轮转、敏感字段脱敏、单行 8000 字符截断）；主进程 8 处 `console.*` 全部改为带 scope 的 logger，8 处静默 `catch` 补 `debug` 留痕（`SN_DEBUG=1` 可见）。
 
 ### R3-06 异常处理规范
 - **位置/问题**（五类）：
@@ -1135,3 +1136,62 @@ runner 的关键契约：
 ### 6. 下一批
 
 按剩余价值排序：**R3-05（日志落盘）**——它是"用户机器上能不能定位问题"的基础设施，且 `disposePath` / `cleanup` / 各 `catch {}` 都在等它接上一处统一留痕；之后 **R2-05**（二进制解析合一，需四种启动环境各验一次）、**R2-04**（六个文件选择器，文案逐字核对）。高风险三件套（R2-15 / R2-17 / R2-10）建议各占一批。
+
+---
+
+## 第十二批（2026-11-29）：R3-05 —— 日志规范与落盘
+
+**范围**：新增主进程 logger（scope 前缀 / 轮转落盘 / 脱敏 / 截断），替换全部主进程 `console.*`，并给清单点名的静默 `catch` 补 `debug` 留痕。
+
+### 1. 改了什么
+
+| 清单 ID | 文件 | 变更摘要 | 行数 |
+| --- | --- | --- | :--: |
+| R3-05 | **新增** `modules/logger.ts` | `createLogger(scope)` → `debug/info/warn/error`；`时间 级别 [scope] 内容` 单行格式；同步追加 `userData/logs/main.log`，5MB 轮转为 `main.1.log` / `main.2.log`（共 3 份）；敏感字段脱敏；单行截断 | 161 |
+| R3-05 | `download-history.ts` | 2 处 `console.warn('[download-history] …')` → `logger.warn`（scope 由 logger 提供，消息去掉手写前缀） | — |
+| R3-05 | `download-queue.ts` | 同上 2 处；另给「读取产物大小失败」「写入下载历史失败」「下载项失败」补留痕（前两处原为完全静默） | — |
+| R3-05 | `ffmpeg-compress.ts` | 2 处 `console.warn('[Compress] …')` → `logger.warn`（NVENC 两级回退各一条） | — |
+| R3-05 | `lock.ts` | 2 处 `console.warn('[lock] …')` → `logger.warn`；错误对象直接传 logger（由 logger 统一取栈） | — |
+| R3-05 | `crypto.ts`、`tts.ts`、`file.ts`、`download.ts`、`json-persist.ts`、`fs-utils.ts` | 6 处完全静默的 `catch` 补 `debug`：`.part` 清理、旧预览清理、目录扫描失败、清晰度解析降级、损坏文件备份失败、路径清理失败 | — |
+
+### 2. 为什么
+
+1. **打包后的 Windows 应用没有终端**：`console.warn` 等于丢日志，用户机器上出问题时**没有任何可回收的证据**。这是"排查成本"的核心，比格式统一重要得多。
+2. **静默 catch 是黑洞**：`disposePath` / 优化前的缩略图清理 / `.part` 清理 / 目录扫描跳过等路径失败时完全不发声，而它们恰恰是"为什么没生成产物""为什么少了几个文件"的答案所在。
+3. **日志本身要先保证不伤用户**：完整路径含用户名、`headers` 含 Cookie、错误信息里可能带 `password=`。logger 内建脱敏（主目录 → `~`，`password/token/secret/cookie/authorization` → `***`），避免"为了排查而泄漏"。
+
+### 3. 验证（stub 驱动打包产物，逐项断言）
+
+| 断言 | 结果 |
+| --- | --- |
+| 行格式 `2026-11-29T…Z WARN [check] …`（scope 来自 createLogger） | ✅ |
+| `password=abc123，Cookie: sid=xyz` → `password=***，Cookie=***` | ✅ |
+| 单独出现 `Authorization: Bearer …` / `token=…、secret: …` | ✅ 全部 `***` |
+| 用户主目录被替换（`C:\Users\<name>\videos\a.mp4` → `~\videos\a.mp4`） | ✅ |
+| `debug` 默认不输出；`SN_DEBUG=1` 时输出 | ✅ 默认 0 条 / 开启后 1 条 |
+| 5MB 预置文件后写一行 → 生成 `main.1.log`，`main.log` 只剩新行 | ✅ |
+| 连续超限写入时文件数封顶 3（`main.log` / `main.1.log` / `main.2.log`，最旧被删） | ✅ |
+| 单条 20042 字符 → 截断到 8019 字符并标注「已截断」 | ✅ |
+| 日志目录不可创建（`userData` 是普通文件）时 `logger.error` 不抛错 | ✅ |
+| `npm run typecheck`（web+node）/ `--noUnusedLocals` / esbuild bundle | ✅ 全部 0 error |
+| 全仓 `console.*` 残留 | ✅ 仅 `logger.ts` 内部 3 处与 `preload/index.ts` 1 处（见偏差 3） |
+
+### 4. 偏差（4 处）
+
+1. **文件日志默认开启**，而不是清单写的"可选写"：打包后没有终端，默认关闭等于没有日志。代价是每次启动多一次 `mkdir` + 追加写（每行一次同步写，量级可忽略）。
+2. **`debug` 用 `SN_DEBUG=1` 开关**：不加的话静默 catch 的留痕在正式包里也永远看不到。这是当前唯一的调试开关，未引入日志级别配置项。
+3. **`preload/index.ts` 的 `console.error` 保留**：preload 运行在渲染进程，不能写主进程日志文件；R1-13 已给它加了 `[preload]` 前缀，能看到"contextBridge 暴露失败"即可。
+4. **Cookie / Authorization 是"整行吞掉"**：Cookie 值本身含 `;`，无法用分隔符可靠界定边界，因此按"该行剩余内容全部遮蔽"处理。代价是同行的其它说明文字也会进 `***`；安全优先。
+
+### 5. 风险与回归点
+
+| 等级 | 项 | 最小验证 |
+| :--: | --- | --- |
+| 中 | 日志写入失败不应影响功能 | 把 `userData/logs` 设为只读，跑一次压缩：功能正常、无崩溃（日志静默失败） |
+| 中 | 队列/压缩的告警仍可见 | 队列文件手动改坏后启动：`logs/main.log` 出现「队列文件读取失败：…（原文已备份为 …）」 |
+| 低 | 日志体积 | 连续使用数天后 `logs/` 目录总大小不超过约 15MB（3 × 5MB） |
+| 低 | 敏感信息 | 检查 `main.log` 不含明文口令与完整主目录路径 |
+
+### 6. 下一批
+
+R2 结构项还剩：**R2-05**（ffmpeg/ffprobe 解析合一，需四种启动环境）、**R2-04**（六个文件选择器收敛）、**R2-15 / R2-17 / R2-10**（NVENC 回退 / 下载并发 / 取消合一，各占一批）。规范项剩余：**R3-06**（`AppError` + 全局兜底 + 消除 async executor，可与 R3-05 的 logger 直接衔接）、**R3-03**（英文注释，约 45 处）、**R3-08**（类型单源）、**R3-13**（`ElectronAPI` 编译期绑定）。建议下一步做 **R3-06**：它需要的"错误留痕出口"本批已经就位。

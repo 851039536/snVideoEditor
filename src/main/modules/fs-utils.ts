@@ -1,5 +1,8 @@
 // 文件系统原语：目录创建与路径清理的幂等封装
 import * as fs from 'fs'
+import { createLogger } from './logger'
+
+const logger = createLogger('fs')
 
 /** 确保目录存在（`recursive: true` 本身幂等，无需先 existsSync 判断） */
 export function ensureDir(dir: string): void {
@@ -10,7 +13,8 @@ export function ensureDir(dir: string): void {
 export function disposePath(target: string): void {
   try {
     fs.rmSync(target, { recursive: true, force: true })
-  } catch {
-    // 文件被占用 / 已删除时忽略，清理失败不应影响主流程
+  } catch (e) {
+    // 文件被占用 / 已删除时忽略，清理失败不应影响主流程，但要留痕（SN_DEBUG=1 可见）
+    logger.debug('清理路径失败：', target, e)
   }
 }

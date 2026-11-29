@@ -211,6 +211,7 @@ wrapOperation<Pick<BatchCryptoOptions, 'files' | 'password'>>(
 - 主进程模块用 function 导出，通过 `ipcMain.handle` 注册
 - 预加载通过 `contextBridge` 暴露 typed API
 - TypeScript 严格模式，所有函数必须声明返回类型
+- **主进程禁止裸 `console.*`**：统一用 `createLogger('模块名')`（`src/main/modules/logger.ts`），日志落到 `userData/logs/main.log`（5MB × 3 轮转，自动脱敏口令/Cookie/主目录）；静默 catch 用 `logger.debug(...)` 留痕，排查时以 `SN_DEBUG=1` 启动
 
 ## 文件组织规则
 

@@ -5,7 +5,10 @@ import { app } from 'electron'
 import { Communicate } from 'edge-tts-universal'
 import { runBatch } from './batch-runner'
 import { ensureDir } from './fs-utils'
+import { createLogger } from './logger'
 import type { BatchResult } from '@shared/batch'
+
+const logger = createLogger('tts')
 
 export interface TtsVoicePreset {
   id: string
@@ -240,8 +243,9 @@ export async function previewVoice(opts: PreviewTtsOptions): Promise<string> {
     for (const f of oldFiles) {
       fs.unlinkSync(path.join(previewDir, f))
     }
-  } catch (_e) {
-    // ignore cleanup errors
+  } catch (e) {
+    // 预览目录被占用时忽略，不影响本次合成
+    logger.debug('清理旧预览文件失败：', e)
   }
 
   const outputPath = path.join(previewDir, `preview_${Date.now()}.mp3`)
