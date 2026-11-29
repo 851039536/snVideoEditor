@@ -17,8 +17,10 @@ export interface TtsProgressData {
   percent: number
   currentFile: number
   totalFiles: number
-  speed: string
-  eta: string
+  /** 展示用速度文案（如「2.0 文件/秒」） */
+  speed?: string
+  /** 剩余时间（秒） */
+  etaSeconds?: number
   currentFileName?: string
 }
 
@@ -193,7 +195,7 @@ export async function batchSynthesize(opts: BatchTtsOptions): Promise<BatchResul
         currentFile: index + 1,
         totalFiles: total,
         speed: index > 0 ? `${(index / elapsed).toFixed(1)} 文件/秒` : '',
-        eta: index > 0 ? `${Math.round((elapsed / index) * (total - index))}s` : '',
+        etaSeconds: index > 0 ? Math.round((elapsed / index) * (total - index)) : undefined,
         currentFileName: path.basename(file.input)
       })
 
@@ -218,7 +220,7 @@ export async function batchSynthesize(opts: BatchTtsOptions): Promise<BatchResul
       currentFile: total,
       totalFiles: total,
       speed: '',
-      eta: '',
+      etaSeconds: 0,
       currentFileName: ''
     })
   }

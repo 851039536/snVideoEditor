@@ -124,8 +124,12 @@ type ProgressData = {
   percent: number;
   currentFile: number;
   totalFiles: number;
-  speed: string;
-  eta: string;
+  /** 展示用速度文案（各操作单位不同，由生产方给出） */
+  speed?: string;
+  /** 剩余时间（秒）；未知时省略 */
+  etaSeconds?: number;
+  /** 阶段文案（如「转码中...」） */
+  phase?: string;
   currentFileName?: string;
 };
 

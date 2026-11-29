@@ -904,3 +904,58 @@ runner 的关键契约：
 ### 6. 下一批
 
 建议 **R2-08（进度契约 `eta` 语义统一）**——它是目前唯一影响「用户看到的信息不正确」的遗留项（ffmpeg 系操作把已处理时间码当剩余时间传给 UI）。按三步走：加 `etaSeconds` 双写 → 渲染端切读 → 删除旧字段。之后做 R2-06（`main/index.ts` 拆分，已 768 行）。
+
+---
+
+## 第八批（2026-11-29）：R2-08 —— 进度契约统一（`eta` 语义修正）
+
+**范围**：把只在上报进度时才有意义的 `eta: string` 换成 `etaSeconds?: number`，让「剩余时间」从错误信息变成正确信息。
+
+### 1. 改了什么
+
+| 文件 | 变更摘要 |
+| --- | --- |
+| `preload/types.ts` | `ProgressInfo`：删除 `eta`，新增 `etaSeconds?: number`；`speed` 改为可选并注明「展示用文案、单位由生产方决定」；补 `phase?: string`（此前运行时已在传、类型缺失） |
+| `ffmpeg-shared.ts` | `parseProgressLine` 新增 `speedRatio`（从 `speed=1.5x` 解析数值倍率） |
+| `ffmpeg-runner.ts` | 进度事件 ETA 改为 `(总时长 − 当前) / 倍速`；完成事件 `etaSeconds: 0`。**split / merge / compress / gif / speed / convert / color 一次性全部修正** |
+| `crypto.ts` | 上报器改用「剩余字节 / 速率」算 `etaSeconds`；终态 `etaSeconds: 0` |
+| `chromium-downloader.ts`、`download.ts`、`download-queue.ts` | 下载回调改 `etaSeconds`；队列条目仍保留持久化的 `eta` 字符串，在 queue 内用 `formatDuration` 转换（两套契约边界见偏差 3） |
+| `tts.ts`、`ffmpeg-gif.ts`、`ffmpeg-color.ts`、`ffmpeg-thumbnails.ts`、`main/index.ts` | 同步字段（`ProgressData`、`TtsProgressData`、手动进度事件） |
+| `renderer/stores/progress.ts`、`ProgressPanel.vue` | 初始 / 完成态改用数字字段；新增 `etaText` 计算属性：`剩余 {{ formatDuration(etaSeconds) }}`，未知时 `剩余 --:--`，非运行态不显示 |
+
+### 2. 为什么
+
+`eta` 一个字段此前承载 4 种语义：crypto 是 `"12s"`、TTS 是 `"42s"`、chromium 是 `"1:23"`、**ffmpeg 系是 `parsed.time`——即「已处理到的时间码」**。后者直接导致用户看到「剩余时间」越接近完成越大，是本次审查里唯一「用户可见信息本身就是错的」的遗留项。
+
+现在统一为数值秒：主进程只负责计算，展示层负责格式化，未知时由 UI 决定占位文案。
+
+### 3. 验证（真实 ffmpeg：40s 720p 源，preset slow）
+
+| 断言 | 结果 |
+| --- | --- |
+| 不再发送旧字段 `eta` | ✅ `hasLegacyEta=false` |
+| ETA 递减 | ✅ 起始 `[7,4,3,2]` → 中段 `[2,1,1]` → 末尾 `[1,0,0]` |
+| 数值是否合理 | ✅ 进度 19%（≈7.6s 已处理）、倍速 8.5x → 理论剩余 (40−7.6)/8.5 ≈ 3.8s，实测 4s |
+| `speed` 展示文案不变 | ✅ `["7.53x","8.52x"]` |
+| 终态 | ✅ `percent=100`、`etaSeconds=0` |
+| `npm run typecheck`（web+node，覆盖渲染端所有读点）/ `--noUnusedLocals` / esbuild bundle | ✅ 全部通过 |
+
+### 4. 偏差（4 处）
+
+1. **没有按原计划「三步走」**：Electron 主进程与渲染进程同包发布，不存在版本错配，双写只会在过渡期留下同时存在两个 ETA 字段的脏状态；而 typecheck 覆盖了全部读点（渲染端只有 1 处消费），一次性切换反而更安全。
+2. **`speed` 保持「展示用字符串」而不转数值**：转码是 `1.5x`、下载/加解密是 `12.3 MB/s`、TTS 是 `2.0 文件/秒`——单位不同，强行统一成 bytes/s 会让倍速与 TTS 失去意义。已在类型注释中把这个约定写死。
+3. **下载队列的 `QueueItem.progress.eta` 仍是字符串**：它要持久化进 `download-queue.json`，改数值需要迁移存量文件，收益低。现在两套契约的分界是：`operation:progress`（数值秒，瞬时）、队列状态（展示字符串，可持久化）。
+4. 顺带补了 `phase` 字段声明（下载阶段运行时早已在传，只是类型里没有）。
+
+### 5. 风险与回归点
+
+| 等级 | 项 | 最小验证 |
+| :--: | --- | --- |
+| 中 | 进度面板 ETA 显示 | 跑一次长任务（压缩 / 加密 / 下载）：应显示「剩余 m:ss」并递减，未开始与完成后不显示 |
+| 低 | 未知 ETA 的占位 | 用极短视频（编码 <1s）确认显示 `剩余 --:--` 或隐藏，不出现 NaN |
+| 低 | 下载队列剩余时间 | 队列下载时仍按 `m:ss` 显示（内部由秒数格式化） |
+| 低 | 其它页面是否直接读 `progress.eta` | 已全仓 grep：只剩下载队列契约在用字符串 `eta`，`operation:progress` 侧为 0 |
+
+### 6. 下一批
+
+**R2-06（`main/index.ts` 拆分，已 768 行）** 或转 R3 系列（日志规范 R3-05 / 异常处理 R3-06 / 注释语言 R3-03）。若想优先让用户可感知：R3-05（日志落盘）对排查线上问题价值最高；若想收尾技术债：R2-06 把 IPC 注册按域拆开。

@@ -46,8 +46,7 @@ export const useProgressStore = defineStore('progress', () => {
       percent: 0,
       currentFile: 0,
       totalFiles: 0,
-      speed: '准备中...',
-      eta: '计算中...'
+      speed: '准备中...'
     };
   }
 
@@ -62,7 +61,7 @@ export const useProgressStore = defineStore('progress', () => {
     if (progress.value) {
       progress.value.percent = 100;
       progress.value.speed = '完成';
-      progress.value.eta = '0s';
+      progress.value.etaSeconds = 0;
     }
     isProcessing.value = false;
   }

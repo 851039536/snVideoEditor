@@ -13,8 +13,10 @@ export interface CryptoProgressCallback {
     percent: number
     currentFile: number
     totalFiles: number
-    speed: string
-    eta: string
+    /** 展示用速度文案（如「12.3 MB/s」） */
+    speed?: string
+    /** 剩余时间（秒）；速率未知时省略 */
+    etaSeconds?: number
     currentFileName?: string
   }): void
 }
@@ -132,14 +134,13 @@ function createProgressReporter(
     const rate = elapsedSec > 0 ? (processed - base.bytes) / elapsedSec : 0
     const percent = totalSize > 0 ? Math.min(Math.round((processed / totalSize) * 100), 99) : 0
     const remaining = Math.max(totalSize - processed, 0)
-    const eta = rate > 0 ? `${Math.round(remaining / rate)}s` : '计算中...'
 
     emitProgress(onProgress, {
       percent,
       currentFile: 1,
       totalFiles: 1,
       speed: formatSpeed(rate) || '计算中...',
-      eta
+      etaSeconds: rate > 0 ? Math.round(remaining / rate) : undefined
     })
   }
 }
@@ -186,7 +187,7 @@ async function streamCrypto(opts: {
       currentFile: 1,
       totalFiles: 1,
       speed: '完成',
-      eta: '0s'
+      etaSeconds: 0
     })
     return true
   } catch (e) {

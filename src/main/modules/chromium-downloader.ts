@@ -12,7 +12,6 @@ import {
 } from './ffmpeg-shared'
 import { DEFAULT_UA } from './download-shared'
 import { formatSpeed } from '@shared/format'
-import { formatDuration } from '@shared/time'
 
 // ─── 类型 ────────────────────────────────────────────────────────────────────
 
@@ -30,8 +29,10 @@ export interface ChromiumDownloadOptions {
   /** 进度回调（0-100），phase 区分下载/转码阶段 */
   onProgress?: (data: {
     percent: number
-    speed: string
-    eta: string
+    /** 展示用速度文案（下载速率） */
+    speed?: string
+    /** 剩余时间（秒）；无法估算时省略 */
+    etaSeconds?: number
     phase?: 'download' | 'merge'
   }) => void
   /** ffmpeg 进程创建后回调（用于外部取消） */
@@ -150,7 +151,7 @@ export async function downloadViaChromium(
     // ─── 阶段 1：下载 m3u8 播放列表 ───
     if (isAborted()) { return false }
     if (opts.onProgress) {
-      opts.onProgress({ percent: 0, speed: '解析 m3u8...', eta: '', phase: 'download' })
+      opts.onProgress({ percent: 0, speed: '解析 m3u8...', phase: 'download' })
     }
 
     const m3u8Resp = await chromiumFetch(opts.url, signal, opts.headers)
@@ -269,7 +270,7 @@ export async function downloadViaChromium(
           opts.onProgress({
             percent: Math.min(segPercent, 99),
             speed: formatSpeed(rateBytesPerSec),
-            eta: etaSec > 0 ? formatDuration(etaSec) : '',
+            etaSeconds: etaSec > 0 ? etaSec : undefined,
             phase: 'download'
           })
           lastReportTime = now
@@ -302,7 +303,7 @@ export async function downloadViaChromium(
     fs.writeFileSync(localM3u8Path, localLines.join('\n'), 'utf-8')
 
     if (opts.onProgress) {
-      opts.onProgress({ percent: 88, speed: '转码中...', eta: '', phase: 'merge' })
+      opts.onProgress({ percent: 88, speed: '转码中...', phase: 'merge' })
     }
 
     // 确保输出目录存在
@@ -395,7 +396,6 @@ async function convertLocalM3u8(
           // 转码阶段 ffmpeg 的 speed 是倍速（如 1.5x）而非下载速率，
           // 直接展示会误导，统一改为阶段文案
           speed: '转码中...',
-          eta: '',
           phase: 'merge'
         })
       }
@@ -417,7 +417,7 @@ async function convertLocalM3u8(
       }
       if (code === 0) {
         if (opts.onProgress) {
-          opts.onProgress({ percent: 100, speed: '完成', eta: '0:00', phase: 'merge' })
+          opts.onProgress({ percent: 100, speed: '完成', etaSeconds: 0, phase: 'merge' })
         }
         resolve(true)
       } else {

@@ -6,6 +6,7 @@ import { downloadM3u8, type DownloadOptions } from './download'
 import { DownloadHistoryManager } from './download-history'
 import { loadQueueFile, saveQueueFile, DEFAULT_DOWNLOAD_FILE_NAME } from './download-queue-persist'
 import { killFfmpegProc } from './ffmpeg-shared'
+import { formatDuration } from '@shared/time'
 import type { ChildProcess } from 'child_process'
 
 /** Maximum number of items allowed in the download queue. */
@@ -453,10 +454,11 @@ export class DownloadQueueManager {
         ? (item.pausedAtPercent / 100) * item.cachedDurationSec
         : undefined,
       onProgress: (data) => {
+        // 队列条目的 progress 是持久化的展示结构（字符串），进度事件里 eta 为秒数，这里转成展示文案
         item.progress = {
           percent: data.percent,
-          speed: data.speed,
-          eta: data.eta
+          speed: data.speed ?? '',
+          eta: data.etaSeconds !== undefined ? formatDuration(data.etaSeconds) : ''
         }
         // Switch to merging status when ffmpeg merge phase starts
         if (data.phase === 'merge' && item.status === 'downloading') {

@@ -19,8 +19,15 @@ export interface ProgressInfo {
   percent: number
   currentFile: number
   totalFiles: number
-  speed: string
-  eta: string
+  /**
+   * 展示用速度文案。各操作单位不同（转码是「1.5x」、下载/加解密是「12.3 MB/s」、
+   * TTS 是「2.0 文件/秒」），因此由生产方直接给出可展示字符串，展示层不做换算。
+   */
+  speed?: string
+  /** 剩余时间（秒）；无法估算时为 undefined，由展示层决定占位文案 */
+  etaSeconds?: number
+  /** 阶段文案（如「生成调色板...」「转码中...」），无阶段时省略 */
+  phase?: string
   currentFileName?: string
 }
 

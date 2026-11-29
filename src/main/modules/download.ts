@@ -18,8 +18,10 @@ export interface DownloadOptions {
     percent: number
     currentFile: number
     totalFiles: number
-    speed: string
-    eta: string
+    /** 展示用速度文案（下载速率） */
+    speed?: string
+    /** 剩余时间（秒） */
+    etaSeconds?: number
     phase?: string
   }) => void
   /** 回调 ffmpeg 子进程，供调用方取消 */
@@ -51,7 +53,7 @@ export async function downloadM3u8(opts: DownloadOptions): Promise<boolean> {
             currentFile: 1,
             totalFiles: 1,
             speed: data.speed,
-            eta: data.eta,
+            etaSeconds: data.etaSeconds,
             phase: data.phase
           })
         }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useProgressStore } from '@/stores/progress'
+import { formatDuration } from '@/utils/time'
 import { X, Loader } from 'lucide-vue-next'
 
 const store = useProgressStore()
@@ -30,6 +31,18 @@ const statusText = computed((): string => {
     return `${typeLabel.value}完成`
   }
   return '准备中...'
+})
+
+/** 剩余时间展示：主进程给的是秒数，展示层统一格式化；未知时显示占位 */
+const etaText = computed((): string => {
+  const info = store.progress
+  if (!info || !store.isProcessing) {
+    return ''
+  }
+  if (info.etaSeconds === undefined) {
+    return '剩余 --:--'
+  }
+  return `剩余 ${formatDuration(info.etaSeconds)}`
 })
 </script>
 
@@ -83,7 +96,7 @@ const statusText = computed((): string => {
             </span>
           </span>
           <span>{{ store.progress?.speed }}</span>
-          <span>{{ store.progress?.eta }}</span>
+          <span v-if="etaText">{{ etaText }}</span>
         </div>
       </div>
     </div>

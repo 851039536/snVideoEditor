@@ -87,7 +87,7 @@ export async function adjustColor(opts: ColorAdjustOptions): Promise<boolean> {
       currentFile: 1,
       totalFiles: 1,
       speed: '完成',
-      eta: '0:00'
+      etaSeconds: 0
     })
     return true
   }

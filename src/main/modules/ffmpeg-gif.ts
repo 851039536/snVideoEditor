@@ -76,8 +76,7 @@ export async function convertToGif(opts: GifOptions): Promise<boolean> {
     percent: 5,
     currentFile: 1,
     totalFiles: 1,
-    speed: '生成调色板...',
-    eta: ''
+    speed: '生成调色板...'
   })
 
   // 第一遍：生成调色板（setpts 先于 fps，保证帧采样基于变速后时间轴）
@@ -107,8 +106,7 @@ export async function convertToGif(opts: GifOptions): Promise<boolean> {
     percent: 30,
     currentFile: 1,
     totalFiles: 1,
-    speed: '生成GIF...',
-    eta: ''
+    speed: '生成GIF...'
   })
 
   try {

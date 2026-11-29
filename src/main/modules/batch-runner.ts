@@ -6,8 +6,10 @@ import type { BatchFailure, BatchResult } from '@shared/batch'
 /** report 的输入：只需百分比/速度/剩余时间，序号与文件名由骨架补齐 */
 export type BatchProgressPayload = {
   percent: number
-  speed: string
-  eta: string
+  /** 展示用速度文案 */
+  speed?: string
+  /** 剩余时间（秒） */
+  etaSeconds?: number
 }
 
 /** emit 的输入：完整进度事件（需要自行指定序号，如 TTS 按耗时估算） */

@@ -223,7 +223,18 @@ export class StderrTail {
 
 // ---- Shared interfaces ----
 export interface ProgressCallback {
-  (data: { percent: number; currentFile: number; totalFiles: number; speed: string; eta: string; currentFileName?: string }): void
+  (data: {
+    percent: number
+    currentFile: number
+    totalFiles: number
+    /** 展示用速度文案（转码类为「1.5x」） */
+    speed?: string
+    /** 剩余时间（秒）；无法估算时省略 */
+    etaSeconds?: number
+    /** 阶段文案（如「转码中...」） */
+    phase?: string
+    currentFileName?: string
+  }): void
 }
 
 export interface VideoMeta {
@@ -236,11 +247,15 @@ export interface VideoMeta {
 }
 
 // ---- Progress parsing utilities ----
+/**
+ * 解析 ffmpeg 的进度行。
+ * speed 保留展示用文案（如「1.5x」），speedRatio 给出数值倍率用于估算 ETA。
+ */
 export function parseProgressLine(
   line: string
-): { time: string; speed: string; bitrate?: string } | null {
+): { time: string; speed: string; speedRatio?: number; bitrate?: string } | null {
   const timeMatch = line.match(/time=(\d{2}:\d{2}:\d{2}\.\d{2})/)
-  const speedMatch = line.match(/speed=\s*(\S+)x/)
+  const speedMatch = line.match(/speed=\s*(\d+(?:\.\d+)?)x/)
   const bitrateMatch = line.match(/bitrate=\s*(\S+)/)
   if (!timeMatch) {
     return null
@@ -248,6 +263,7 @@ export function parseProgressLine(
   return {
     time: timeMatch[1],
     speed: speedMatch ? `${speedMatch[1]}x` : '计算中...',
+    speedRatio: speedMatch ? parseFloat(speedMatch[1]) : undefined,
     bitrate: bitrateMatch ? bitrateMatch[1] : undefined
   }
 }

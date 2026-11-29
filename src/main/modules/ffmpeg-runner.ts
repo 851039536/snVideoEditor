@@ -118,12 +118,17 @@ export function runFfmpeg(opts: RunFfmpegOptions): Promise<RunFfmpegResult> {
       }
       const currentSec = timeToSeconds(parsed.time)
       const percent = Math.min(Math.max(Math.round(mapPercent(currentSec, totalSec)), 0), maxPercent)
+      // ETA = 剩余媒体时长 / 编码倍速（ffmpeg 的 speed 是「每秒处理多少秒媒体」）
+      const ratio = parsed.speedRatio
+      const remainingSec = totalSec - currentSec
+      const etaSeconds =
+        ratio && ratio > 0 && remainingSec > 0 ? Math.round(remainingSec / ratio) : remainingSec > 0 ? undefined : 0
       onProgress({
         percent,
         currentFile: 1,
         totalFiles: 1,
         speed: parsed.speed,
-        eta: parsed.time
+        etaSeconds
       })
     })
 
@@ -140,7 +145,7 @@ export function runFfmpeg(opts: RunFfmpegOptions): Promise<RunFfmpegResult> {
           currentFile: 1,
           totalFiles: 1,
           speed: '完成',
-          eta: '0:00'
+          etaSeconds: 0
         })
       }
 

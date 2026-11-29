@@ -124,7 +124,7 @@ export async function generateThumbnailSprite(
   }
 
   if (opts.onProgress) {
-    opts.onProgress({ percent: 50, currentFile: 1, totalFiles: 1, speed: '正在拼接', eta: '' })
+    opts.onProgress({ percent: 50, currentFile: 1, totalFiles: 1, speed: '正在拼接' })
   }
 
   // 第二遍：拼成雪碧图
@@ -161,13 +161,13 @@ export async function generateThumbnailSprite(
   }
 
   if (opts.onProgress) {
-    opts.onProgress({ percent: 80, currentFile: 1, totalFiles: 1, speed: '正在生成索引', eta: '' })
+    opts.onProgress({ percent: 80, currentFile: 1, totalFiles: 1, speed: '正在生成索引' })
   }
 
   generateThumbnailVtt(vttPath, spritePath, count, interval, thumbW, thumbH, cols)
 
   if (opts.onProgress) {
-    opts.onProgress({ percent: 100, currentFile: 1, totalFiles: 1, speed: '完成', eta: '0:00' })
+    opts.onProgress({ percent: 100, currentFile: 1, totalFiles: 1, speed: '完成', etaSeconds: 0 })
   }
 
   const toFileUrl = (p: string): string => {
