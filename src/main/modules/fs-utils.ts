@@ -1,0 +1,16 @@
+// 文件系统原语：目录创建与路径清理的幂等封装
+import * as fs from 'fs'
+
+/** 确保目录存在（`recursive: true` 本身幂等，无需先 existsSync 判断） */
+export function ensureDir(dir: string): void {
+  fs.mkdirSync(dir, { recursive: true })
+}
+
+/** 递归删除文件或目录；不存在或删除失败时静默忽略（清理路径专用） */
+export function disposePath(target: string): void {
+  try {
+    fs.rmSync(target, { recursive: true, force: true })
+  } catch {
+    // 文件被占用 / 已删除时忽略，清理失败不应影响主流程
+  }
+}

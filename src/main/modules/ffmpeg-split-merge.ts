@@ -4,6 +4,7 @@ import * as fs from 'fs'
 import { resetCancelled, timeToSeconds, type ProgressCallback } from './ffmpeg-shared'
 import { runFfmpeg } from './ffmpeg-runner'
 import { probeMedia } from './ffmpeg-probe'
+import { disposePath } from './fs-utils'
 
 export interface SplitOptions {
   input: string
@@ -116,6 +117,6 @@ export async function mergeVideos(opts: MergeOptions): Promise<boolean> {
     return true
   } finally {
     // 列表文件属于中间产物：成功、失败、取消都清理，避免污染用户输出目录
-    fs.rmSync(concatListPath, { force: true })
+    disposePath(concatListPath)
   }
 }

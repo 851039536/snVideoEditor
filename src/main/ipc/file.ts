@@ -79,9 +79,8 @@ export function registerFileHandlers(): void {
 
   ipcMain.handle('file:delete', async (_event, filePath: string) => {
     try {
-      if (fs.existsSync(filePath)) {
-        fs.unlinkSync(filePath);
-      }
+      // force: true 对不存在的路径不抛错，等价于原来的 existsSync 预检
+      fs.rmSync(filePath, { force: true });
       return true;
     } catch {
       return false;

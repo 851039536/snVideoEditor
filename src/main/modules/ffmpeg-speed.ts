@@ -1,13 +1,12 @@
 // 视频变速 ffmpeg 滤镜处理（setpts + atempo 链）与批量变速合并编排
 
-// 视频变速 ffmpeg 滤镜处理（setpts + atempo 链）与批量变速合并编排
-
 import * as path from 'path'
 import * as fs from 'fs'
 
 import { isCancelled, resetCancelled, type ProgressCallback } from './ffmpeg-shared'
 import { runFfmpeg } from './ffmpeg-runner'
 import { getTempClipsDir } from './temp-paths'
+import { disposePath } from './fs-utils'
 import { splitVideo, mergeVideos } from './ffmpeg-split-merge'
 
 // ─── 接口定义 ─────────────────────────────────────────────────────────────────
@@ -235,11 +234,7 @@ export async function batchSpeedMerge(opts: BatchSpeedOptions): Promise<boolean>
   } finally {
     // 清理所有临时片段：成功合并后清理、失败/取消也清理
     for (const file of tempFiles) {
-      try {
-        fs.rmSync(file, { force: true })
-      } catch {
-        // 单个片段清理失败不影响最终结果
-      }
+      disposePath(file)
     }
   }
 }

@@ -11,6 +11,7 @@ import {
   timeToSeconds
 } from './ffmpeg-shared'
 import { DEFAULT_UA } from './download-shared'
+import { ensureDir, disposePath } from './fs-utils'
 import { formatSpeed } from '@shared/format'
 
 // ─── 类型 ────────────────────────────────────────────────────────────────────
@@ -134,7 +135,7 @@ export async function downloadViaChromium(
     os.tmpdir(),
     `sn-chromium-dl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
   )
-  fs.mkdirSync(workDir, { recursive: true })
+  ensureDir(workDir)
 
   // 使用外部取消信号（逐项），向后兼容
   const signal = opts.abortSignal
@@ -143,7 +144,7 @@ export async function downloadViaChromium(
   /** 仅删除临时目录，保留持久缓存 */
   const cleanupIfTemp = (): void => {
     if (!isPersistentCache) {
-      try { fs.rmSync(workDir, { recursive: true, force: true }) } catch { /* ignore */ }
+      disposePath(workDir)
     }
   }
 
@@ -307,7 +308,7 @@ export async function downloadViaChromium(
     }
 
     // 确保输出目录存在
-    fs.mkdirSync(path.dirname(opts.output), { recursive: true })
+    ensureDir(path.dirname(opts.output))
 
     // ─── 阶段 4：ffmpeg 本地转码（纯本地文件，无网络） ───
     const result = await convertLocalM3u8(localM3u8Path, opts)

@@ -1,9 +1,11 @@
+// 视频压缩：CRF/码率参数构建、两遍编码与三级 GPU 回退
 import * as path from 'path'
 import * as fs from 'fs'
 import type { ProgressCallback } from './ffmpeg-shared'
 import { resetCancelled, isGpuCodec, isVp9Codec } from './ffmpeg-shared'
 import { runFfmpeg } from './ffmpeg-runner'
 import { runBatch } from './batch-runner'
+import { disposePath } from './fs-utils'
 import type { CompressBatchResult, CompressFallback } from '@shared/batch'
 
 /**
@@ -201,11 +203,7 @@ export function compressVideo(opts: CompressOptions): Promise<boolean> {
       // passlog 是 2-pass 的中间产物，落在用户输出目录：成功、失败、取消（含 pass1 中途取消）都要清
       const cleanupPassLogs = (): void => {
         for (const suffix of ['-0.log', '-0.log.mbtree', '-0.log.temp', '-0.log.mbtree.temp']) {
-          try {
-            fs.rmSync(passLogPrefix + suffix, { force: true })
-          } catch {
-            // 清理失败不影响压缩结果
-          }
+          disposePath(passLogPrefix + suffix)
         }
       }
 

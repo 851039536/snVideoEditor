@@ -6,6 +6,7 @@ import { downloadM3u8, type DownloadOptions } from './download'
 import { DownloadHistoryManager } from './download-history'
 import { loadQueueFile, saveQueueFile, DEFAULT_DOWNLOAD_FILE_NAME } from './download-queue-persist'
 import { killFfmpegProc } from './ffmpeg-shared'
+import { ensureDir, disposePath } from './fs-utils'
 import { formatDuration } from '@shared/time'
 import type { ChildProcess } from 'child_process'
 
@@ -128,11 +129,8 @@ export class DownloadQueueManager {
     const item = this.items[idx]
     // Only forbid removing active items; allow pending + terminal states
     if (item.status === 'downloading' || item.status === 'merging') { return false }
-    // Clean up cache dir to prevent disk leak (cache is kept for resume, but
-    // removing the item means user no longer wants it)
-    if (item.cacheDir) {
-      try { fs.rmSync(item.cacheDir, { recursive: true, force: true }) } catch { /* ignore */ }
-    }
+    // 移除即代表用户不再需要该任务，缓存（仅用于续传）一并清掉，避免磁盘泄漏
+    this.disposeItemCache(item)
     this.items.splice(idx, 1)
     this.notifyStatus()
     return true
@@ -145,9 +143,7 @@ export class DownloadQueueManager {
       (i) => i.status === 'completed' || i.status === 'failed' || i.status === 'cancelled'
     )
     for (const item of terminal) {
-      if (item.cacheDir) {
-        try { fs.rmSync(item.cacheDir, { recursive: true, force: true }) } catch { /* ignore */ }
-      }
+      this.disposeItemCache(item)
     }
     const before = this.items.length
     this.items = this.items.filter(
@@ -165,10 +161,7 @@ export class DownloadQueueManager {
     if (!item) { return false }
     // Allow retry for both failed and cancelled items (resume from cache)
     if (item.status !== 'failed' && item.status !== 'cancelled') { return false }
-    item.status = 'pending'
-    item.progress = { percent: 0, speed: '', eta: '' }
-    item.error = undefined
-    item.pausedAtPercent = undefined
+    this.resetItemForRetry(item)
     this.notifyStatus()
     this.scheduleTasks()
     return true
@@ -179,10 +172,7 @@ export class DownloadQueueManager {
     let count = 0
     for (const item of this.items) {
       if (item.status === 'failed') {
-        item.status = 'pending'
-        item.progress = { percent: 0, speed: '', eta: '' }
-        item.error = undefined
-        item.pausedAtPercent = undefined
+        this.resetItemForRetry(item)
         count++
       }
     }
@@ -359,9 +349,7 @@ export class DownloadQueueManager {
     if (proc) {
       killFfmpegProc(proc)
     }
-    this.activeIds.delete(item.id)
-    this.activeProcs.delete(item.id)
-    this.activeAbortControllers.delete(item.id)
+    this.releaseItemResources(item.id)
     this.notifyStatus()
 
     // Release the slot: try to start next pending task
@@ -375,6 +363,29 @@ export class DownloadQueueManager {
     if (this.activeIds.size === 0 && !this.items.some((i) => i.status === 'pending')) {
       this.isProcessing = false
     }
+  }
+
+  /** 把队列项重置为待下载（失败/取消后的「重试」与「重试全部失败」共用） */
+  private resetItemForRetry(item: QueueItem): void {
+    item.status = 'pending'
+    item.progress = { percent: 0, speed: '', eta: '' }
+    item.error = undefined
+    item.pausedAtPercent = undefined
+  }
+
+  /** 删除队列项的片段缓存目录并清空引用（任务成功、移除或清空终态项时调用） */
+  private disposeItemCache(item: QueueItem): void {
+    if (!item.cacheDir) { return }
+    disposePath(item.cacheDir)
+    item.cacheDir = undefined
+  }
+
+  /** 释放队列项占用的运行资源：活动标记、进程、取消控制器与进度节流记录 */
+  private releaseItemResources(id: string): void {
+    this.activeIds.delete(id)
+    this.activeProcs.delete(id)
+    this.activeAbortControllers.delete(id)
+    this.lastProgressPush.delete(id)
   }
 
   private notifyStatus(): void {
@@ -440,7 +451,7 @@ export class DownloadQueueManager {
     this.activeAbortControllers.set(item.id, abortController)
     // Ensure cacheDir exists
     if (item.cacheDir) {
-      fs.mkdirSync(item.cacheDir, { recursive: true })
+      ensureDir(item.cacheDir)
     }
     this.notifyStatus()
 
@@ -479,11 +490,8 @@ export class DownloadQueueManager {
         if (item.status === 'downloading' || item.status === 'merging') {
           item.status = 'completed'
           item.progress = { percent: 100, speed: '完成', eta: '0:00' }
-          // Clean up cache dir on success (segments no longer needed)
-          if (item.cacheDir) {
-            try { fs.rmSync(item.cacheDir, { recursive: true, force: true }) } catch { /* ignore */ }
-            item.cacheDir = undefined
-          }
+          // 成功后分片已并入输出文件，缓存目录不再需要
+          this.disposeItemCache(item)
           // Append to download history
           try {
             let fileSize: number | undefined
@@ -507,10 +515,7 @@ export class DownloadQueueManager {
         }
       })
       .finally(() => {
-        this.activeIds.delete(item.id)
-        this.activeProcs.delete(item.id)
-        this.activeAbortControllers.delete(item.id)
-        this.lastProgressPush.delete(item.id)
+        this.releaseItemResources(item.id)
         this.notifyProgress(item.id, item.progress, true)
         this.notifyStatus()
 

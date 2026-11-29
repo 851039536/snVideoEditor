@@ -5,6 +5,7 @@ import type { ProgressCallback } from './ffmpeg-shared'
 import { resetCancelled } from './ffmpeg-shared'
 import { runFfmpeg } from './ffmpeg-runner'
 import { runBatch } from './batch-runner'
+import { disposePath } from './fs-utils'
 import type { BatchResult } from '@shared/batch'
 
 export interface GifOptions {
@@ -61,7 +62,7 @@ export async function convertToGif(opts: GifOptions): Promise<boolean> {
 
   const palettePath = path.join(path.dirname(opts.output), `_gif_palette_${Date.now()}.png`)
   const cleanupPalette = (): void => {
-    fs.rmSync(palettePath, { force: true })
+    disposePath(palettePath)
   }
 
   const trimArgs: string[] = []

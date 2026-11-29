@@ -2,17 +2,17 @@
 import * as fs from 'fs'
 import * as path from 'path'
 import { decryptFile } from './crypto'
+import { disposePath } from './fs-utils'
 import { isEncryptedFile } from '@shared/mediaExt'
 
 /**
- * Decrypt an encrypted video file to a temporary location for playback.
- * This bypasses the operation lock (wrapOperation) since playback is a
- * lightweight preview that shouldn't block other operations.
+ * 把加密视频解密到临时目录供播放使用。
+ * 该操作绕过全局操作锁（wrapOperation）：播放预览属轻量操作，不应阻塞其他任务。
  *
- * @param input - Path to the encrypted .enc file
- * @param password - Decryption password
- * @param tempDir - Directory to store the temporary decrypted file
- * @returns The path to the temporary decrypted file
+ * @param input - 加密 `.enc` 文件路径
+ * @param password - 解密密码
+ * @param tempDir - 临时解密产物所在目录
+ * @returns 临时解密文件的路径
  */
 export async function decryptForPlayback(
   input: string,
@@ -52,14 +52,8 @@ export async function decryptForPlayback(
 
     return tempPath
   } catch (e) {
-    // Clean up partial output on failure
-    try {
-      if (fs.existsSync(tempPath)) {
-        fs.unlinkSync(tempPath)
-      }
-    } catch {
-      // ignore cleanup errors
-    }
+    // 失败时清掉半截产物，避免临时目录残留
+    disposePath(tempPath)
     throw e
   }
 }

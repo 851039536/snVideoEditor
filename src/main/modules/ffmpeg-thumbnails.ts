@@ -6,6 +6,7 @@ import * as path from 'path'
 import * as fs from 'fs'
 import type { ProgressCallback } from './ffmpeg-shared'
 import { runFfmpeg } from './ffmpeg-runner'
+import { ensureDir, disposePath } from './fs-utils'
 import { secondsToTimecode } from '@shared/time'
 
 export interface ScreenshotOptions {
@@ -79,9 +80,9 @@ export async function generateThumbnailSprite(
   const interval = opts.interval ?? 5
   const cols = opts.cols ?? 10
 
-  fs.mkdirSync(opts.outputDir, { recursive: true })
+  ensureDir(opts.outputDir)
   const framesDir = path.join(opts.outputDir, 'frames')
-  fs.mkdirSync(framesDir, { recursive: true })
+  ensureDir(framesDir)
 
   const spritePath = path.join(opts.outputDir, 'sprite.jpg')
   const vttPath = path.join(opts.outputDir, 'sprite.vtt')
@@ -149,8 +150,8 @@ export async function generateThumbnailSprite(
   })
 
   // 无论成败都清掉中间产物（抽出的帧与 concat 列表）
-  fs.rmSync(framesDir, { recursive: true, force: true })
-  fs.rmSync(concatFile, { force: true })
+  disposePath(framesDir)
+  disposePath(concatFile)
 
   if (tileResult.cancelled) {
     cleanupThumbnailDir(opts.outputDir)
@@ -217,19 +218,8 @@ function generateThumbnailVtt(
 }
 
 function cleanupThumbnailDir(dir: string): void {
-  try {
-    const framesDir = path.join(dir, 'frames')
-    if (fs.existsSync(framesDir)) {
-      for (const f of fs.readdirSync(framesDir)) {
-        fs.unlinkSync(path.join(framesDir, f))
-      }
-      fs.rmdirSync(framesDir)
-    }
-    const concatFile = path.join(dir, 'frames.txt')
-    if (fs.existsSync(concatFile)) { fs.unlinkSync(concatFile) }
-    const spritePath = path.join(dir, 'sprite.jpg')
-    if (fs.existsSync(spritePath)) { fs.unlinkSync(spritePath) }
-    const vttPath = path.join(dir, 'sprite.vtt')
-    if (fs.existsSync(vttPath)) { fs.unlinkSync(vttPath) }
-  } catch { /* ignore */ }
+  disposePath(path.join(dir, 'frames'))
+  disposePath(path.join(dir, 'frames.txt'))
+  disposePath(path.join(dir, 'sprite.jpg'))
+  disposePath(path.join(dir, 'sprite.vtt'))
 }

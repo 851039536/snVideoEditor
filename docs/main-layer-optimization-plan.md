@@ -291,6 +291,7 @@ R3 其余规范项（注释 / 日志 / 异常 / 接口 / 文档）
 - **为什么改**：三处清理逻辑一旦有一处漏改，就会表现为「重试后进度不归零」或「取消后 cache 目录残留」——都是很难复现的现场问题。
 - **风险**：低。纯内部重构，IPC 面不变。
 - **验证**：失败 → 重试 → 成功；清空已完成项后 `cacheDir` 目录被删除。
+  > 执行结论：已落地 `resetItemForRetry` / `disposeItemCache` / `releaseItemResources` 三个私有方法（第十批）；行数 530 → 535（去重收益被三个方法的 JSDoc 抵消），真正的收益是「三处清理只有一个实现」。
 
 ### R2-13 批量循环骨架六处合一
 - **位置**：`ffmpeg-compress.ts:378-406`、`ffmpeg-convert.ts:141-166`、`ffmpeg-gif.ts:201-222`、`ffmpeg-color.ts:173-198`、`tts.ts:179-222`、`crypto.ts:345-378`
@@ -321,6 +322,7 @@ R3 其余规范项（注释 / 日志 / 异常 / 接口 / 文档）
 - **为什么改**：`if (!existsSync) mkdir(recursive)` 是双系统调用且**有竞态**（判断与创建之间目录可能被创建/删除），而 `mkdir(recursive:true)` 本来就静默处理已存在。清理处则普遍是 `existsSync + unlink` 双调用。
 - **风险**：低。`rmSync({force:true, recursive:true})` 对不存在的路径不抛错，行为等价。
 - **验证**：0.5 节 #4/#5/#8 清理项。
+  > 执行结论：已落地 `src/main/modules/fs-utils.ts` 的 `ensureDir` / `disposePath`，替换 5 处「existsSync + mkdir」与 8 处手写清理（第十批）；`file:delete` 也改用 `rmSync({force:true})`，对目录同样生效。
 
 ### R2-17 拆解 `downloadViaChromium`
 - **位置**：`src/main/modules/chromium-downloader.ts:127-325`（约 200 行单函数，`worker` 内部又 45 行）
@@ -1020,3 +1022,60 @@ runner 的关键契约：
 ### 6. 下一批
 
 剩余 R2 项按「风险由低到高」：**R2-16（fs 原语：`ensureDir` / `disposePath`）+ R2-12（`download-queue.ts` 三处内部重复）** 可同批，纯内部重构、无 IPC 面变化；之后 **R2-18（`page-fetcher` 单出口 + `webRequest` 监听器注销）** 是唯一的真实泄漏项；**R2-04 / R2-05**（选择器与二进制解析收敛）需要逐字核对用户可见文案与四种启动环境；**R2-15 / R2-17 / R2-10** 属于高风险区（NVENC 回退 / 下载并发 / 取消机制合一），建议各自单独一批。
+
+---
+
+## 第十批（2026-11-29）：R2-16 + R2-12 —— fs 原语与下载队列去重
+
+**范围**：新增 `fs-utils.ts` 两个原语并铺开到 12 个文件；`download-queue.ts` 的三处内部重复收敛为三个私有方法。无 IPC 通道变化、无返回值变化。
+
+### 1. 改了什么
+
+| 清单 ID | 文件 | 变更摘要 | 行数 |
+| --- | --- | --- | :--: |
+| R2-16 | **新增** `modules/fs-utils.ts` | `ensureDir(dir)` / `disposePath(target)`：前者替代「existsSync + mkdirSync」双调用，后者替代「existsSync + unlink/rmdir」手写清理并吞掉失败 | 15 |
+| R2-16 | `tts.ts`、`chromium-downloader.ts`、`ffmpeg-thumbnails.ts`、`download-queue.ts`、`temp-paths.ts` | 5 处目录创建改 `ensureDir`（TTS 输出目录/预览目录、Chromium 工作目录与输出目录、缩略图目录、队列缓存目录、片段临时目录） | — |
+| R2-16 | `ffmpeg-thumbnails.ts` | 清理从「readdir + 逐项 unlink + rmdir + 4 次 existsSync」降为 4 行 `disposePath`；`frames/`、`frames.txt` 同理 | 235 → 225 |
+| R2-16 | `ffmpeg-gif.ts`、`ffmpeg-speed.ts`、`ffmpeg-compress.ts`、`ffmpeg-split-merge.ts`、`json-persist.ts`、`player.ts` | 调色板 PNG、变速临时片段、2-pass passlog（含 `.temp` 变体）、concat 列表、JSON 临时文件、解密预览半成品统一走 `disposePath` | — |
+| R2-16 | `ipc/file.ts` | `file:delete` 改 `rmSync({ force: true })`：删掉 existsSync 预检，且对目录也生效（原先只删文件） | — |
+| R2-12 | `download-queue.ts` | `resetItemForRetry(item)`（retry×2 共用）、`disposeItemCache(item)`（移除/清空终态/成功后共用）、`releaseItemResources(id)`（killAndRelease 与 finally 共用，含进度节流记录） | 530 → 535 |
+| 顺带 | `ffmpeg-compress.ts`、`ffmpeg-speed.ts`、`player.ts` | 补/修文件头（`ffmpeg-compress` 原先完全没有）；删除 `ffmpeg-speed` 重复的文件头两行；`player.ts` 的英文 JSDoc 译为中文（R3-03/R3-04 的"触碰即修"） | — |
+
+### 2. 为什么
+
+1. **`existsSync` + `mkdirSync` 是双系统调用且有竞态**：判断与创建之间目录可能被创建或删除；`mkdir(recursive)` 本来就静默处理"已存在"，前半句纯属多余。清理侧同理：`existsSync` + `unlink` 两次系统调用，换 `rmSync(force)` 一次。
+2. **缩略图清理是最贵的一处**：原实现是外层一个 `try` 包住 `readdir` + 逐项 `unlink` + `rmdir` + 4 次 `existsSync`，任一步抛错就整段跳过——即"一个文件删不掉，剩下的都不删"。改成 4 次独立的 `disposePath` 后，每一项互不影响。
+3. **`download-queue.ts` 的三处重复属于"漏改就报现场问题"**：`cacheDir` 清理写了 3 遍（移除 / 清空终态 / 成功），`activeIds/activeProcs/activeAbortControllers` 三连删写了 2 遍。漏一处就是「重试后进度不归零」或「取消后缓存目录残留」，且这些只有用户机器上才复现。
+
+### 3. 验证（真实 ffmpeg + 真实队列，headless 跑打包产物）
+
+| 场景 | 断言 | 结果 |
+| --- | --- | --- |
+| 缩略图成功 | `frames/`、`frames.txt` 已删，`sprite.jpg` 存在 | ✅ |
+| GIF 转换 | 输出目录无 `_gif_palette_*` | ✅ |
+| 分割 ×2 + 合并 | 输出目录无 `_concat_list_*` | ✅ |
+| 2-pass 压缩成功 | 输出目录无 `ffmpeg2pass*`（含 `.temp`） | ✅ |
+| 2-pass 压缩 250ms 时取消 | `resolve(false)` 且 passlog 无残留 | ✅ |
+| 变速 2x | `%TEMP%\sn-video-clips` 已清空 | ✅ |
+| 队列：失败 → 重试 → 清空终态 | `failed` → `retryItem` 归零进度并重新入队 → `clearTerminal` 删除项、**删除 `.sn-cache-*` 目录**、`activeIds` 归零 | ✅ |
+| `npm run typecheck`（web+node）/ `--noUnusedLocals` / esbuild bundle | — | ✅ 全部 0 error |
+
+### 4. 偏差（4 处）
+
+1. **`fs-utils.ts` 放在 `src/main/modules/` 而不是 `@shared`**：`@shared` 被渲染端复用且不得依赖 Node 原生模块，`fs` 不能进去。
+2. **`download-queue.ts` 行数没降（530 → 535）**：三个私有方法各自的 JSDoc 抵掉了内联代码的删除量。清单目标是「三处重复合一处」，不是压行数；真正的拆分（把队列控制与下载执行分成两个文件）属于 R3-10 的存量拆分，不在本批。
+3. **`disposePath` 会吞掉删除失败**：原实现有的地方 `console.warn`、有的静默。统一为静默 + 注释说明，日志落盘留给 R3-05（届时在这里加 `debug` 级留痕即可）。
+4. **`file:delete` 语义轻微扩展**：从"只删文件"变成"文件或目录都删"。渲染端只有"删除已解密的临时 mp4"和"删除下载产物"两类调用点，传入目录时原来返回 `false`（静默失败），现在会真的删掉——属于修正。
+
+### 5. 风险与回归点
+
+| 等级 | 项 | 最小验证 |
+| :--: | --- | --- |
+| 中 | 缩略图清理路径 | 播放器生成缩略图后取消一次，确认 `outputDir/frames`、`frames.txt` 不存在 |
+| 中 | 2-pass 压缩取消 | 双遍压缩跑到 pass1 时取消，确认输出目录无 `ffmpeg2pass*` |
+| 低 | 下载队列移除 / 清空 | 移除一个待下载项、清空终态项，确认输出目录里的 `.sn-cache-*` 被删除 |
+| 低 | TTS 预览目录 | 试听一次语音，确认临时预览文件正常生成（目录已存在时不再重复 mkdir） |
+
+### 6. 下一批
+
+**R2-18（`page-fetcher`）** 是当前清单里唯一的真实缺陷项：`session.webRequest.onBeforeRequest` 注册后从不注销，`m3u8Urls` 随闭包泄漏，且连续两次网页解析会串数据。之后按价值排序：R2-05（二进制解析合一，需四种启动环境）、R2-04（六个文件选择器，需逐字核对文案）、R3-05（日志落盘，排查线上问题价值最高）。

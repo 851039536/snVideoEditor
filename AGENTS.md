@@ -255,7 +255,7 @@ wrapOperation<Pick<BatchCryptoOptions, 'files' | 'password'>>(
 - 快速判断 3 问：滚轮超过 3~4 屏才能看完？不能用一个短句说清职责？改了需求 A 会不小心影响 B？——任一为"是"就该拆
 - **存量文件执行策略**：新增文件强制遵守；存量超标文件为已知技术债，仅在因功能变更触碰该文件时渐进拆分，**禁止主动发起纯重构**
 - 当前已知超标清单（技术债备案，行数为 2026-10-18 实测）：`PlayerView.vue`（961）、`SplitMergeView.vue`（909）、`DownloadView.vue`（678）、`AudioSplitMergeView.vue`（593）、`TtsView.vue`（501）。`GifConvertView.vue`（367）与 `CompressView.vue`（345）已降至 500 行硬阈值以下；`CompressView.vue` 已于 2026-07 拆分（→ useCompressPreset / useCompressBatch / CompressParams.vue）
-- 主进程侧：`src/main/index.ts` 已于 2026-11-29 拆分（772 → 105 行，IPC 注册移入 `src/main/ipc/`，见 `docs/main-layer-optimization-plan.md` 第九批）；`src/main/modules/download-queue.ts`（532）仍超阈值，按 R2-12 渐进拆分
+- 主进程侧：`src/main/index.ts` 已于 2026-11-29 拆分（772 → 105 行，IPC 注册移入 `src/main/ipc/`，见 `docs/main-layer-optimization-plan.md` 第九批）；`src/main/modules/download-queue.ts`（535）仍超阈值，按 R3-10 渐进拆分
 
 ### 模块提取判定标准
 

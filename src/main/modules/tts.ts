@@ -4,6 +4,7 @@ import * as path from 'path'
 import { app } from 'electron'
 import { Communicate } from 'edge-tts-universal'
 import { runBatch } from './batch-runner'
+import { ensureDir } from './fs-utils'
 import type { BatchResult } from '@shared/batch'
 
 export interface TtsVoicePreset {
@@ -157,10 +158,7 @@ async function synthesizeToFile(text: string, voice: string, rate: number, outpu
       }
 
       const audioBuffer = Buffer.concat(chunks)
-      const dir = path.dirname(outputPath)
-      if (!fs.existsSync(dir)) {
-        fs.mkdirSync(dir, { recursive: true })
-      }
+      ensureDir(path.dirname(outputPath))
       fs.writeFileSync(outputPath, audioBuffer)
       return true
     } catch (e) {
@@ -234,9 +232,7 @@ export async function batchSynthesize(opts: BatchTtsOptions): Promise<BatchResul
 export async function previewVoice(opts: PreviewTtsOptions): Promise<string> {
   const { text, voice, rate } = opts
   const previewDir = path.join(app.getPath('temp'), 'sn-tts-preview')
-  if (!fs.existsSync(previewDir)) {
-    fs.mkdirSync(previewDir, { recursive: true })
-  }
+  ensureDir(previewDir)
 
   // 清理旧预览文件
   try {
