@@ -95,13 +95,18 @@ function redact(text: string): string {
     .replace(/(token|secret)\s*[:=]\s*("[^"]*"|'[^']*'|[^\s,;&，；。、]+)/gi, '$1=***')
 }
 
-/** 把任意参数转成可读文本（Error 带栈，对象转 JSON） */
+/** 把任意参数转成可读文本（Error 带栈与 cause，对象转 JSON） */
 function formatValue(value: unknown): string {
   if (typeof value === 'string') {
     return value
   }
   if (value instanceof Error) {
-    return value.stack ? `${value.message}\n${value.stack}` : value.message
+    const stacked = value.stack ? `${value.message}\n${value.stack}` : value.message
+    const cause = (value as Error & { cause?: unknown }).cause
+    if (cause instanceof Error) {
+      return `${stacked}\nCaused by: ${cause.stack || cause.message}`
+    }
+    return cause === undefined ? stacked : `${stacked}\nCaused by: ${formatValue(cause)}`
   }
   if (value === null || value === undefined) {
     return String(value)

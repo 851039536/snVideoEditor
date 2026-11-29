@@ -212,6 +212,8 @@ wrapOperation<Pick<BatchCryptoOptions, 'files' | 'password'>>(
 - 预加载通过 `contextBridge` 暴露 typed API
 - TypeScript 严格模式，所有函数必须声明返回类型
 - **主进程禁止裸 `console.*`**：统一用 `createLogger('模块名')`（`src/main/modules/logger.ts`），日志落到 `userData/logs/main.log`（5MB × 3 轮转，自动脱敏口令/Cookie/主目录）；静默 catch 用 `logger.debug(...)` 留痕，排查时以 `SN_DEBUG=1` 启动
+- **可预期失败用 `AppError`**（`src/main/modules/errors.ts`）：`new AppError(用户可读文案, { code, cause })`，文案保持中文原文，`code` 供内部分支与日志聚合；禁止用 `throw new Error('empty')` 这类字符串哨兵做控制流（改文案即改行为）
+- **禁止 `new Promise(async (resolve, reject) => …)`**：async executor 抛错不会进 reject，会让 Promise 永久 pending、操作锁永不释放；需要异步就直接写 `async` 函数并 `return`/`throw`
 
 ## 文件组织规则
 

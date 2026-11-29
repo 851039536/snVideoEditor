@@ -15,6 +15,19 @@ import { registerWindowHandlers } from './ipc/window';
 import { registerOperationHandlers } from './ipc/operation';
 import { DownloadQueueManager } from './modules/download-queue';
 import { clearTempClipsDir } from './modules/temp-paths';
+import { createLogger } from './modules/logger';
+
+const logger = createLogger('app');
+
+// 全局兜底：任何漏 catch 的异常 / Promise 拒绝都要留下可回收的日志，
+// 否则打包后（无终端）表现为「点了没反应」且现场全无。
+process.on('uncaughtException', (err) => {
+  logger.error('主进程未捕获异常：', err);
+});
+
+process.on('unhandledRejection', (reason) => {
+  logger.error('主进程未处理的 Promise 拒绝：', reason);
+});
 
 function createWindow(): void {
   const mainWindow = new BrowserWindow({

@@ -6,9 +6,18 @@ import { Communicate } from 'edge-tts-universal'
 import { runBatch } from './batch-runner'
 import { ensureDir } from './fs-utils'
 import { createLogger } from './logger'
+import { AppError, toMessage } from './errors'
 import type { BatchResult } from '@shared/batch'
 
 const logger = createLogger('tts')
+
+/** 语音不可用时的用户提示（预览与批量共用同一文案） */
+const TTS_UNAVAILABLE_MESSAGE = '该语音暂时不可用，请尝试其他声音或调整语速为 0% 后重试'
+
+/** edge-tts 在上游无音频时抛出的文本；外部错误只能按文案识别，集中在此一处 */
+function isNoAudioError(e: unknown): boolean {
+  return toMessage(e).includes('No audio was received')
+}
 
 export interface TtsVoicePreset {
   id: string
@@ -165,9 +174,8 @@ async function synthesizeToFile(text: string, voice: string, rate: number, outpu
       fs.writeFileSync(outputPath, audioBuffer)
       return true
     } catch (e) {
-      const errMsg = e instanceof Error ? e.message : String(e)
-      // NoAudioReceived 错误时重试
-      if (errMsg.includes('No audio was received') && attempt < retries) {
+      // NoAudioReceived 错误时重试（这是上游返回的业务状态，不是控制流异常）
+      if (isNoAudioError(e) && attempt < retries) {
         continue
       }
       throw e
@@ -250,22 +258,24 @@ export async function previewVoice(opts: PreviewTtsOptions): Promise<string> {
 
   const outputPath = path.join(previewDir, `preview_${Date.now()}.mp3`)
 
+  let synthesized: boolean
   try {
-    const ok = await synthesizeToFile(text, voice, rate, outputPath)
-    if (!ok) {
-      throw new Error('empty')
-    }
-    return outputPath
+    synthesized = await synthesizeToFile(text, voice, rate, outputPath)
   } catch (e) {
-    const errMsg = e instanceof Error ? e.message : String(e)
-    if (errMsg.includes('No audio was received') || errMsg === 'empty') {
-      throw new Error(`该语音暂时不可用，请尝试其他声音或调整语速为 0% 后重试`)
+    if (isNoAudioError(e)) {
+      throw new AppError(TTS_UNAVAILABLE_MESSAGE, { code: 'TTS_UNAVAILABLE', cause: e })
     }
-    if (errMsg.includes('network') || errMsg.includes('ECONNREFUSED') || errMsg.includes('ETIMEDOUT')) {
-      throw new Error('网络连接失败，请检查网络后重试')
+    const message = toMessage(e)
+    if (message.includes('network') || message.includes('ECONNREFUSED') || message.includes('ETIMEDOUT')) {
+      throw new AppError('网络连接失败，请检查网络后重试', { code: 'NETWORK_FAILED', cause: e })
     }
-    throw new Error(`语音合成失败: ${errMsg}`)
+    throw new AppError(`语音合成失败: ${message}`, { code: 'TTS_FAILED', cause: e })
   }
+  // 未抛错但没拿到音频（重试耗尽）：同样是"该语音不可用"，不再用 'empty' 字符串当控制流
+  if (!synthesized) {
+    throw new AppError(TTS_UNAVAILABLE_MESSAGE, { code: 'TTS_UNAVAILABLE' })
+  }
+  return outputPath
 }
 
 /**

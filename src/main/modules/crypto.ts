@@ -7,6 +7,7 @@ import { pipeline } from 'stream/promises'
 import { formatSpeed } from '@shared/format'
 import { runBatch } from './batch-runner'
 import { createLogger } from './logger'
+import { AppError } from './errors'
 import type { BatchResult } from '@shared/batch'
 
 const logger = createLogger('crypto')
@@ -68,8 +69,9 @@ async function runWithCancellation(
     return externalSignal.aborted ? false : run(externalSignal)
   }
   if (activeController) {
-    // 操作锁应保证不会并发；兜底避免覆盖正在运行的操作
-    return false
+    // 操作锁应保证不会并发；兜底避免覆盖正在运行的操作。
+    // 与 lock.ts 语义一致：抛错（不排队、不静默返回 false），否则界面只会看到"取消"
+    throw new AppError('另一个加解密操作正在进行，请等待其完成后再试', { code: 'OPERATION_BUSY' })
   }
   const controller = new AbortController()
   activeController = controller

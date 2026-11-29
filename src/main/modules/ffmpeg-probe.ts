@@ -1,6 +1,7 @@
 // ffprobe 媒体探测：视频/音频元数据与时长，供分割、合并、压缩等模块共用
 import { spawn } from 'child_process'
 import { getFfprobePath, type VideoMeta } from './ffmpeg-shared'
+import { AppError, toMessage } from './errors'
 
 /** 音频元数据（ffprobe 探测结果） */
 export interface AudioMeta {
@@ -52,19 +53,27 @@ export function probeMedia(filePath: string): Promise<FfprobeJson> {
 
     proc.on('close', (code: number | null) => {
       if (code !== 0) {
-        reject(new Error(`ffprobe 执行失败 (${filePath}): ${stderr.trim().slice(0, 500)}`))
+        reject(new AppError(`ffprobe 执行失败 (${filePath}): ${stderr.trim().slice(0, 500)}`, {
+          code: 'PROBE_FAILED'
+        }))
         return
       }
       try {
         resolve(JSON.parse(stdout) as FfprobeJson)
       } catch (e) {
-        const reason = e instanceof Error ? e.message : String(e)
-        reject(new Error(`解析媒体元数据失败 (${filePath}): ${reason}`))
+        // 保留原始异常的栈：不要把 Error 模板字符串化成 "Error: xxx"
+        reject(new AppError(`解析媒体元数据失败 (${filePath}): ${toMessage(e)}`, {
+          code: 'PROBE_FAILED',
+          cause: e
+        }))
       }
     })
 
     proc.on('error', (err: Error) => {
-      reject(new Error(`启动 ffprobe 失败 (${getFfprobePath()}): ${err.message}`))
+      reject(new AppError(`启动 ffprobe 失败 (${getFfprobePath()}): ${err.message}`, {
+        code: 'PROBE_FAILED',
+        cause: err
+      }))
     })
   })
 }

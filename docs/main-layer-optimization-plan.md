@@ -401,6 +401,7 @@ R3 其余规范项（注释 / 日志 / 异常 / 接口 / 文档）
 - **改什么**：定义 `AppError`（`code` + 用户可读 `message` + 可选 `cause`）与 `toMessage(e): string` 工具；消除 async executor；控制流改用返回 `{ ok, reason: 'empty' | 'no-audio' }`；`crypto` 的并发分支改为抛错（与 lock 一致）；`main/index.ts` 加全局兜底（记录 + `dialog.showErrorBox` 可选）。
 - **风险**：中。错误文案是**直接展示给用户的**（渲染端多数 `catch(e) { showToast(e.message) }`），改文案 = 改用户体验；建议保留中文文案原文，只在内部包装层加 `code`。控制流改造会影响 TTS 的"该语音不可用"提示，需逐条核对。
 - **验证**：错误密码、磁盘满（用只读目录模拟）、网络断开、NVENC 失败四种情况，用户看到的提示与改动前一致或更准确。
+  > 执行结论：已落地（第十三批）。`errors.ts` 提供 `AppError(code, cause)`；`new Promise(async …)` 反模式消除（`compressVideo` 拆为 4 个 async 函数）；TTS 的 `'empty'` 字符串哨兵删除；crypto 并发分支改为抛 `OPERATION_BUSY`；`main/index.ts` 新增 `uncaughtException` / `unhandledRejection` 全局兜底（写入 `logs/main.log`）。
 
 ### R3-07 IPC 接口设计
 - **位置**：`src/preload/index.ts`（90+ 方法扁平对象）、`src/main/index.ts`（注册归位见 R2-06）
@@ -1195,3 +1196,63 @@ runner 的关键契约：
 ### 6. 下一批
 
 R2 结构项还剩：**R2-05**（ffmpeg/ffprobe 解析合一，需四种启动环境）、**R2-04**（六个文件选择器收敛）、**R2-15 / R2-17 / R2-10**（NVENC 回退 / 下载并发 / 取消合一，各占一批）。规范项剩余：**R3-06**（`AppError` + 全局兜底 + 消除 async executor，可与 R3-05 的 logger 直接衔接）、**R3-03**（英文注释，约 45 处）、**R3-08**（类型单源）、**R3-13**（`ElectronAPI` 编译期绑定）。建议下一步做 **R3-06**：它需要的"错误留痕出口"本批已经就位。
+
+---
+
+## 第十三批（2026-11-29）：R3-06 —— 异常处理规范
+
+**范围**：引入 `AppError`；消除 `new Promise(async …)` 反模式；去掉用异常做的控制流；错误不再丢栈；主进程补全局兜底。用户可见的中文文案一律保持原样。
+
+### 1. 改了什么
+
+| 清单 ID | 文件 | 变更摘要 | 行数 |
+| --- | --- | --- | :--: |
+| R3-06 | **新增** `modules/errors.ts` | `AppError(message, { code, cause })`（message 面向用户、code 供分支、cause 保留原始栈）+ `toMessage()` + `isAppError()`；错误码 8 个 | 47 |
+| R3-06 | `ffmpeg-compress.ts` | `compressVideo` 由 `new Promise(async …)` 改为 `async` 函数，拆为 `runSinglePass` / `runTwoPass` / `runSinglePassWithFallback` / `fallbackToCpu`；三级回退正则提为模块常量 | 348 → 335 |
+| R3-06 | `ffmpeg-probe.ts` | 三类失败改抛 `AppError('PROBE_FAILED')`；JSON 解析失败带 `cause`，不再把 Error 模板字符串化成 `"Error: xxx"` | — |
+| R3-06 | `crypto.ts` | 并发兜底 `return false` → 抛 `AppError('OPERATION_BUSY')`，与 `lock.ts` 语义对齐 | — |
+| R3-06 | `tts.ts` | 删除 `throw new Error('empty')` 哨兵与 `errMsg === 'empty'` 判断，改为「函数返回 false → 统一文案」；`No audio was received` 收敛到 `isNoAudioError()` 一处；三类失败改抛 `AppError`（`TTS_UNAVAILABLE` / `NETWORK_FAILED` / `TTS_FAILED`） | 283 → 293 |
+| R3-06 | `logger.ts` | `formatValue` 支持 `Error.cause`，日志里输出 `Caused by: <原始栈>` | — |
+| R3-06 | `main/index.ts` | 顶层注册 `process.on('uncaughtException')` / `('unhandledRejection')`，经 logger 以 `[app]` scope 落盘 | 105 → 116 |
+
+### 2. 为什么
+
+1. **async executor 会让 Promise 永久 pending**：`new Promise(async (resolve, reject) => …)` 里 `await` 之后抛出的异常**不会**进 `reject`，而是变成 unhandledRejection——调用方永远等不到结果，`wrapOperation` 的锁也就永不释放。**旧代码在关键分支上都显式 `reject`，所以没有现网故障**；但任何后续新增的抛出点（比如 `buildCompressArgs` 里加一行校验）都会踩这个坑，属于"迟早会坏"的结构。
+2. **异常当控制流会随文案漂移**：`throw new Error('empty')` 再靠 `errMsg === 'empty'` 分支，任何人改动文案（哪怕只是加个标点）就会静默走错分支。现在改为"返回值 + 明确文案"，文案只影响展示。
+3. **同一语义两种表现**：crypto 在并发时 `return false`（看起来像"用户取消"），lock 却抛错。渲染端对 false 的处理是"操作未完成"，用户根本不知道发生了什么。
+4. **主进程此前没有任何兜底**：任一 handler 漏 catch 就是 unhandledRejection，Electron 默认只往 stderr 打一行（打包后无终端＝丢失）。现在至少能在 `logs/main.log` 里看到 `[app] 主进程未处理的 Promise 拒绝`。
+
+### 3. 验证（真实 ffmpeg + 真实加解密，headless）
+
+| 场景 | 断言 | 结果 |
+| --- | --- | --- |
+| 单遍压缩 | `compressVideo` resolve `true`，产物生成 | ✅ |
+| 2-pass 压缩 | resolve `true`，`ffmpeg2pass*` 无残留 | ✅ |
+| 2-pass 250ms 取消 | resolve `false`（不是抛错、不是挂起） | ✅ |
+| **输入不存在** | 2 秒内 reject：`输入文件不存在: …`（旧实现该分支是显式 `reject`，正常；但 executor 内任何 `await` 之后的新增抛出都会永久 pending——此断言用于确认改造后不存在这种挂起） | ✅ |
+| ffprobe 失败 | `err.name === 'AppError'`、`err.code === 'PROBE_FAILED'`、文案保持不变 | ✅ |
+| 24MB 文件并发加密 | 第二个调用抛 `AppError`：`code=OPERATION_BUSY`、`另一个加解密操作正在进行，请等待其完成后再试`；第一个正常 `true` | ✅ |
+| 全局 `unhandledRejection` | `[app] 主进程未处理的 Promise 拒绝：unhandled-test` 落盘，进程不退出 | ✅ |
+| 全局 `uncaughtException` | `[app] 主进程未捕获异常：uncaught-test` + 完整栈落盘 | ✅ |
+| `AppError` 带 cause | 日志出现 `Caused by:` 与原始栈 | ✅ |
+| `npm run typecheck`（web+node）/ esbuild bundle | — | ✅ 0 error |
+
+### 4. 偏差（4 处）
+
+1. **没有全量替换 `new Error` → `AppError`**：其余模块的失败文案已是中文且渲染端只读 `message`，一次改 20 处只增加 diff 风险。约定为"需要分支或需要保留原始错误时才用 `AppError`"，其余保持 `new Error`。
+2. **`uncaughtException` 只记录、不退出、不弹框**：清单里 `dialog.showErrorBox` 是"可选"。崩溃弹窗会打断用户且无法区分致命程度；Electron 默认也不立即退出。代价是"进程活在未定义状态"，所以日志里用 ERROR 级并保留完整栈。
+3. **`No audio was received` 仍是字符串匹配**：这是 edge-tts 上游返回的文本，没有结构化 code，只能匹配；本批把它收敛到 `isNoAudioError()` 一个谓词，避免散落三处。
+4. **R2-15 的"策略数组"没有一并做**：本批只做 `async` 化与拆分，三级回退的**顺序与条件完全不变**（便于单独回归 NVENC）；策略表化留给 R2-15。
+
+### 5. 风险与回归点
+
+| 等级 | 项 | 最小验证 |
+| :--: | --- | --- |
+| 中 | 压缩主链路重构 | 单遍 / 2-pass / 中途取消各跑一次；有 N 卡机器再跑一次 NVENC（应走 full-gpu 或回退 libx264，`onFallback` 仍被调用） |
+| 中 | crypto 并发语义变化 | 任务运行中再点加密：应弹出「另一个加解密操作正在进行…」而不是静默无反应（正常情况下先被操作锁拦住，看到的是锁文案） |
+| 低 | TTS 预览失败文案 | 选一个不可用音色试听：仍提示「该语音暂时不可用，请尝试其他声音或调整语速为 0% 后重试」 |
+| 低 | 全局兜底 | 触发一次已知失败（如队列文件损坏）后检查日志；不应出现重复的 ERROR 刷屏 |
+
+### 6. 下一批
+
+R2 结构项：**R2-05**（二进制解析合一，四种启动环境）、**R2-04**（六个文件选择器）、**R2-15 / R2-17 / R2-10**（NVENC 策略表 / 下载并发 / 取消合一）。规范项：**R3-13**（`ElectronAPI` 编译期绑定，代价低收益高，会一次性暴露 preload 与实现的签名漂移）、**R3-03**（英文注释约 45 处）、**R3-08**（类型单源）、**R3-11**（`docs/main-process-contracts.md`）。建议下一批做 **R3-13 + R3-08**：两者都只动类型，且互相依赖（先把 `ElectronAPI` 绑到实现上，再收敛 DTO 才不会被误报掩盖）。
