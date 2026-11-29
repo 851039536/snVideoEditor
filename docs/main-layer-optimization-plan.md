@@ -853,3 +853,54 @@ runner 的关键契约：
 ### 6. 下一批
 
 二选一：**R2-11（锁语义：归属 token + 租期到期时中止操作 + 预览操作独立）** 现在更有价值——本次修复把锁真正启用后，R2-11 要解决的问题（长任务脱锁、释放无归属）才变成真实风险；或者继续 **R2-08（进度契约 `eta` 语义统一）**。建议先 R2-11，因为并发/取消是全项目最贵的故障面。
+
+---
+
+## 第七批（2026-11-29）：R2-11 —— 锁语义修正（归属 / 租期中止 / 预览独立）
+
+**范围**：重写 `lock.ts` 的锁模型；租期到期从「只解锁」改为「先中止操作再解锁」；截图 / 缩略图改为不占锁的预览操作。
+
+### 1. 改了什么
+
+| 清单 ID | 文件 | 变更摘要 | 行数 |
+| --- | --- | --- | :--: |
+| R2-11 | `lock.ts` | `acquireLock(type, { leaseMs, onLeaseExpired })` 返回 `LockHandle { held, release() }`；`release()` 带归属校验；租期到期先回调中止再强制释放；`LockTimeoutError` → `OperationBusyError` | 51 → 88 |
+| R2-11 | `main/index.ts` | `wrapOperation` 持有句柄并在 `finally` 中 `release()`；新增 `abortActiveOperation()` 作为「用户取消 + 租期到期」共用分发，删除 `operation:cancel` 里的重复 if-else | 741 → 768 |
+| R2-11 | `main/index.ts` | 新增 `wrapPreviewOperation`：截图 / 缩略图不再占锁 | — |
+| R2-11 | `ffmpeg-runner.ts` | 新增 `ignoreGlobalCancel`：预览类操作不被全局取消误杀 | 156 → 158 |
+| R2-11 | `ffmpeg-thumbnails.ts` | 截图 / 缩略图改 `registerProc: false + ignoreGlobalCancel: true`；移除 `resetCancelled()`（预览操作不再改动主操作的取消标志） | 230 → 235 |
+
+### 2. 为什么
+
+1. **释放无归属**：操作 A 租期到期被强制解锁 → 操作 B 拿到锁 → A 完成时 `finally` 调 `releaseLock()`，把 B 的锁清掉了，两个操作随之并发。现由句柄做身份校验（`current === state` 才清除）。
+2. **租期只解锁不中止**：失控的操作仍在跑，与下一个操作并发写同一个输出目录。现在到期先调 `onLeaseExpired`（中止该操作），再释放锁。
+3. **预览操作被长任务阻塞**：第六批让锁真正生效后，压缩/加密运行期间打开播放器生成缩略图会失败。改为「不占锁 + 不注册全局进程引用」后两者互不干扰；代价是预览操作不再响应全局取消（秒级操作，可接受）。
+
+### 3. 验证（esbuild + node，无需 Electron，真实 ffmpeg）
+
+| 断言 | 结果 |
+| --- | --- |
+| 持锁期间再次加锁 | ✅ 抛 `OperationBusyError`：`已有操作 "compress" 正在运行，请等待其完成后再试` |
+| 租期 80ms 到期 | ✅ `onLeaseExpired` 执行 1 次、`held=false`、`getActiveOperationType()=''` |
+| 旧句柄 `release()` 是否误清新锁 | ✅ 新锁（`convert`）仍被持有 |
+| **锁被占用时执行截图 + 缩略图** | ✅ 两者都成功，且锁仍属 `compress`（预览操作未抢锁、未清锁） |
+| `npm run typecheck` / `--noUnusedLocals` / esbuild bundle | ✅ 全部通过 |
+
+### 4. 偏差与取舍（3 处）
+
+1. `LockTimeoutError` 重命名为 `OperationBusyError`（全仓仅 `lock.ts` 引用），名字与「立即失败、不排队」的语义一致。
+2. **预览操作不再可取消**：全局取消不作用于截图 / 缩略图。秒级操作，取舍可接受；若将来要支持，应给它们独立 `AbortController`，而不是退回全局锁。
+3. `main/index.ts` 涨到 768 行（新增预览包装器与取消分发），拆分留给 R2-06。
+
+### 5. 风险与回归点
+
+| 等级 | 项 | 最小验证 |
+| :--: | --- | --- |
+| 中 | 租期到期现在会真的中止任务 | 临时把某操作 `leaseMs` 调小（如 5s）跑一个长任务：确认任务被中止、锁释放、可立即发起新操作 |
+| 中 | 预览操作不再被取消 | 生成缩略图时点取消：缩略图仍会完成，确认 UI 不卡死、不报错 |
+| 低 | 取消分发抽成 `abortActiveOperation` | 加密 / 下载 / TTS / ffmpeg 四类操作各点一次取消，行为与改动前一致 |
+| 低 | 锁被强制释放后旧操作仍会推进度 | 极端场景可能短暂串台，属已知取舍（已在代码注释说明） |
+
+### 6. 下一批
+
+建议 **R2-08（进度契约 `eta` 语义统一）**——它是目前唯一影响「用户看到的信息不正确」的遗留项（ffmpeg 系操作把已处理时间码当剩余时间传给 UI）。按三步走：加 `etaSeconds` 双写 → 渲染端切读 → 删除旧字段。之后做 R2-06（`main/index.ts` 拆分，已 768 行）。

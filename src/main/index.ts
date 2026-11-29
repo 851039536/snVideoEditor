@@ -29,7 +29,7 @@ import { DownloadQueueManager } from './modules/download-queue';
 import { DownloadHistoryManager } from './modules/download-history';
 import { WebPathsManager } from './modules/web-paths';
 import type { WebPageEntry } from './modules/web-paths';
-import { acquireLock, releaseLock, getActiveOperationType } from './modules/lock';
+import { acquireLock, getActiveOperationType } from './modules/lock';
 import { encryptFile, decryptFile, batchProcessFiles, cancelCryptoOperation } from './modules/crypto';
 import { decryptForPlayback } from './modules/player';
 import {
@@ -134,7 +134,7 @@ type ProgressData = {
  * 调用方只需传「通道 + 锁标识 + 进度类型 + 业务函数」，不再手写 try/finally 与进度透传。
  *
  * 注意：executor 必须 await 完成（`return await executor(...)`），否则 finally 会在操作
- * 启动后立刻释放锁，导致并发操作不受控。
+ * 启动后立刻释放锁，导致并发操作不受控。租期到期时由 lock 回调 abortActiveOperation() 中止操作。
  */
 function wrapOperation<TOpts extends object>(
   channel: string,
@@ -144,7 +144,8 @@ function wrapOperation<TOpts extends object>(
   timeoutMs?: number
 ): void {
   ipcMain.handle(channel, async (event, opts: TOpts) => {
-    acquireLock(lockType, timeoutMs);
+    // 租期到期说明操作已失控：先中止它，再由 lock 强制释放，避免永久锁死全部功能
+    const lock = acquireLock(lockType, { leaseMs: timeoutMs, onLeaseExpired: abortActiveOperation });
     try {
       // 必须 await：直接 return 会让 finally 立刻执行，锁形同虚设
       return await executor({
@@ -154,9 +155,47 @@ function wrapOperation<TOpts extends object>(
         }
       });
     } finally {
-      releaseLock();
+      lock.release();
     }
   });
+}
+
+/**
+ * 注册预览类 IPC handler：不占操作锁、也不注册全局 ffmpeg 进程引用。
+ * 用于截图 / 缩略图这类秒级预览操作——既不阻塞主操作，也不会被全局取消误杀。
+ */
+function wrapPreviewOperation<TOpts extends object>(
+  channel: string,
+  progressType: ProgressInfo['type'],
+  executor: (opts: TOpts & { onProgress: (data: ProgressData) => void }) => Promise<unknown>
+): void {
+  ipcMain.handle(channel, async (event, opts: TOpts) => {
+    return await executor({
+      ...opts,
+      onProgress: (data) => {
+        sendProgress(event, { ...data, type: progressType });
+      }
+    });
+  });
+}
+
+/**
+ * 中止当前持锁操作：用户点取消与租期到期共用同一套分发逻辑。
+ * 注意必须在锁仍被持有时调用（取消分发依赖 getActiveOperationType()）。
+ */
+function abortActiveOperation(): void {
+  const activeType = getActiveOperationType();
+  if (activeType === 'crypto') {
+    cancelCryptoOperation();
+  } else if (activeType === 'download') {
+    // 下载通道既可能走队列、也可能走单文件 ffmpeg，两处都要停
+    DownloadQueueManager.getInstance().cancelAll();
+    cancelFfmpegOperation();
+  } else if (activeType === 'tts') {
+    cancelTts();
+  } else {
+    cancelFfmpegOperation();
+  }
 }
 
 // File operations
@@ -350,22 +389,21 @@ function registerCryptoHandlers(): void {
   );
 }
 
-// Player handlers (no lock — playback preview only)
+// Player handlers（预览类操作不占操作锁，见 wrapPreviewOperation）
 function registerPlayerHandlers(): void {
   ipcMain.handle('video:decryptForPlayback', async (_event, input: string, password: string, tempDir: string) => {
     return decryptForPlayback(input, password, tempDir);
   });
 
-  wrapOperation<Pick<ScreenshotOptions, 'input' | 'output' | 'time'>>(
+  wrapPreviewOperation<Pick<ScreenshotOptions, 'input' | 'output' | 'time'>>(
     'video:screenshot',
-    'screenshot',
     'screenshot',
     captureScreenshot
   );
 
-  wrapOperation<
+  wrapPreviewOperation<
     Pick<ThumbnailSpriteOptions, 'input' | 'outputDir' | 'thumbWidth' | 'thumbHeight' | 'interval' | 'cols'>
-  >('video:generateThumbnails', 'thumbnail', 'thumbnail', generateThumbnailSprite);
+  >('video:generateThumbnails', 'thumbnail', generateThumbnailSprite);
 }
 
 // Download handlers (queue-based)
@@ -638,18 +676,7 @@ function registerTtsHandlers(): void {
 // Cancel operation
 function registerCancelHandler(): void {
   ipcMain.handle('operation:cancel', async () => {
-    const activeType = getActiveOperationType();
-    if (activeType === 'crypto') {
-      cancelCryptoOperation();
-    } else if (activeType === 'download') {
-      // Cancel both queue items AND standalone download (video:download via wrapOperation)
-      DownloadQueueManager.getInstance().cancelAll();
-      cancelFfmpegOperation();
-    } else if (activeType === 'tts') {
-      cancelTts();
-    } else {
-      cancelFfmpegOperation();
-    }
+    abortActiveOperation();
     return true;
   });
 

@@ -34,6 +34,8 @@ export interface RunFfmpegOptions {
   lowerPriority?: boolean
   /** 是否注册为全局当前进程以便外部取消，默认 true */
   registerProc?: boolean
+  /** 是否忽略全局取消标志（预览类操作不参与全局取消时使用），默认 false */
+  ignoreGlobalCancel?: boolean
   /** 进程创建回调（下载队列等需要自己持有句柄的场景） */
   onProc?: (proc: ChildProcess) => void
   /** 每块 stderr 原文回调，供调用方解析额外信息 */
@@ -129,7 +131,7 @@ export function runFfmpeg(opts: RunFfmpegOptions): Promise<RunFfmpegResult> {
       // 只清自己注册的引用：避免旧进程的 close 回调清掉新进程
       clearFfmpegProc(proc)
       // 双重判定：wasProcCancelled 覆盖「进程被 kill 后全局标志已被下一次操作重置」的情况
-      const cancelled = wasProcCancelled(proc) || isCancelled
+      const cancelled = wasProcCancelled(proc) || (!opts.ignoreGlobalCancel && isCancelled)
       const ok = code === 0 && !cancelled
 
       if (ok && opts.emitDone !== false && onProgress) {

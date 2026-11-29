@@ -1,8 +1,10 @@
 // 截图与缩略图雪碧图生成（含 WebVTT 索引）
+//
+// 这两个操作属于「预览类」：不占用全局操作锁、不注册全局 ffmpeg 进程引用，
+// 因此不会与正在运行的主操作互相干扰，也不会被全局取消误杀（见 runner 的 ignoreGlobalCancel）。
 import * as path from 'path'
 import * as fs from 'fs'
 import type { ProgressCallback } from './ffmpeg-shared'
-import { resetCancelled } from './ffmpeg-shared'
 import { runFfmpeg } from './ffmpeg-runner'
 import { secondsToTimecode } from '@shared/time'
 
@@ -38,8 +40,6 @@ export async function captureScreenshot(opts: ScreenshotOptions): Promise<boolea
     throw new Error(`输入文件不存在: ${opts.input}`)
   }
 
-  resetCancelled()
-
   const result = await runFfmpeg({
     args: [
       '-ss', String(opts.time),
@@ -49,6 +49,9 @@ export async function captureScreenshot(opts: ScreenshotOptions): Promise<boolea
       '-y',
       opts.output
     ],
+    // 预览类：不注册全局进程、不参与全局取消
+    registerProc: false,
+    ignoreGlobalCancel: true,
     onProgress: opts.onProgress
   })
 
@@ -84,8 +87,6 @@ export async function generateThumbnailSprite(
   const vttPath = path.join(opts.outputDir, 'sprite.vtt')
   const concatFile = path.join(opts.outputDir, 'frames.txt')
 
-  resetCancelled()
-
   // 第一遍：按间隔抽帧
   const extractResult = await runFfmpeg({
     args: [
@@ -95,6 +96,8 @@ export async function generateThumbnailSprite(
       '-y',
       path.join(framesDir, 'thumb_%04d.jpg')
     ],
+    registerProc: false,
+    ignoreGlobalCancel: true,
     emitDone: false
   })
 
@@ -140,6 +143,8 @@ export async function generateThumbnailSprite(
       '-y',
       spritePath
     ],
+    registerProc: false,
+    ignoreGlobalCancel: true,
     emitDone: false
   })
 
