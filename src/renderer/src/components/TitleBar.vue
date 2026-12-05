@@ -2,7 +2,7 @@
 <script setup lang="ts">
 import { Minimize2, Maximize2, X, Minus } from 'lucide-vue-next'
 import { ref, onMounted, onUnmounted } from 'vue'
-import { APP_NAME } from '@/config/app'
+import { APP_NAME, APP_VERSION } from '@/config/app'
 
 const isMaximized = ref(false)
 
@@ -39,6 +39,7 @@ onUnmounted(() => {
       <span class="text-xs font-medium text-text-secondary tracking-wide">
         {{ APP_NAME }}
       </span>
+      <span class="text-xs text-text-muted">v{{ APP_VERSION }}</span>
     </div>
 
     <!-- Window controls -->

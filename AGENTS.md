@@ -19,6 +19,12 @@ npm run dev   # 启动开发模式（同时启动 main/preload/renderer 三进�
 npm run build # 构建（勿私自执行，太慢）
 ```
 
+## 版本号管理（强制）
+
+- **单一数据源**：版本号只写在 `package.json` 的 `version`；`electron.vite.config.ts` 在构建期把它注入为 `__APP_VERSION__`，渲染进程统一从 `src/renderer/src/config/app.ts` 的 `APP_VERSION` 读取。禁止在组件/文档里硬编码版本号。
+- **有改动就进版**：每次提交前必须提升 `version`——新增功能升 minor（`1.1.0` → `1.2.0`），修复/小改升 patch（`1.2.0` → `1.2.1`），不得只改代码不进版；同时同步 `package-lock.json` 顶部与 `packages[""]` 两处根包 version。
+- **展示位**：`TitleBar.vue`（全局可见）与 `HomeView.vue` 页脚共用 `APP_VERSION`，新增展示位沿用同一常量，不得另写数据源。
+
 ## 项目结构
 
 ```

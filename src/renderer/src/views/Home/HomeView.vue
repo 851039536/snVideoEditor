@@ -3,7 +3,7 @@
 import { useRouter } from 'vue-router'
 import { FEATURE_CONFIG } from '@/config/features'
 import type { FeatureMeta } from '@/config/features'
-import { APP_NAME } from '@/config/app'
+import { APP_NAME, APP_VERSION } from '@/config/app'
 import BaseBrandMark from '@/components/BaseBrandMark.vue'
 
 const router = useRouter()
@@ -49,6 +49,6 @@ const cards: FeatureMeta[] = FEATURE_CONFIG.filter((item) => item.path !== '/')
     </div>
 
     <!-- Footer -->
-    <p class="text-center text-xs text-text-muted mt-8">{{ APP_NAME }} v1.0.0</p>
+    <p class="text-center text-xs text-text-muted mt-8">{{ APP_NAME }} v{{ APP_VERSION }}</p>
   </div>
 </template>
