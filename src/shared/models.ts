@@ -83,10 +83,6 @@ export interface QueueItemDTO {
   error?: string
   addedAt: number
   fileName: string
-  /** 暂停时的进度百分比（续传起点） */
-  pausedAtPercent?: number
-  /** 上次尝试记录的视频总时长（秒），用于续传定位 */
-  cachedDurationSec?: number
   /** 仅主进程内部持有（可能含 Cookie），返回渲染端前剔除 */
   headers?: Record<string, string>
 }

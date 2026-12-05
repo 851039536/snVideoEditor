@@ -1,15 +1,11 @@
-// 通过 Electron Chromium 网络栈下载 m3u8 分片并本地转码为 MP4
+// 通过 Electron Chromium 网络栈下载 m3u8 分片并本地转封装为 MP4
 
 import { net } from 'electron'
 import * as fs from 'fs'
 import * as path from 'path'
 import * as os from 'os'
-import { spawn, type ChildProcess } from 'child_process'
-import {
-  getFfmpegPath,
-  parseProgressLine,
-  timeToSeconds
-} from './ffmpeg-shared'
+import type { ChildProcess } from 'child_process'
+import { runFfmpeg } from './ffmpeg-runner'
 import { DEFAULT_UA } from './download-shared'
 import { ensureDir, disposePath } from './fs-utils'
 import { formatSpeed } from '@shared/format'
@@ -38,8 +34,6 @@ export interface ChromiumDownloadOptions {
   }) => void
   /** ffmpeg 进程创建后回调（用于外部取消） */
   onProcCreated?: (proc: ChildProcess) => void
-  /** 检测到总时长后回调 */
-  onDurationDetected?: (durationSec: number) => void
 }
 
 interface SegmentInfo {
@@ -286,11 +280,17 @@ export async function downloadViaChromium(
     }
     await Promise.all(workers)
 
-    if (isAborted()) { return false }
+    if (isAborted()) {
+      // 分片阶段取消：临时目录同样需要清理（持久缓存保留供续传）
+      cleanupIfTemp()
+      return false
+    }
 
     // ─── 阶段 3：生成本地 m3u8 播放列表（含真实时长） ───
     const localM3u8Path = path.join(workDir, 'local.m3u8')
     const maxDuration = Math.ceil(Math.max(...segments.map((s) => s.duration), 10))
+    // 总时长 = 各分片 #EXTINF 之和：合并进度直接用它，无需等待 ffmpeg 的 Duration 行
+    const totalDurationSec = segments.reduce((sum, seg) => sum + seg.duration, 0)
     const localLines: string[] = [
       '#EXTM3U',
       '#EXT-X-VERSION:3',
@@ -301,17 +301,17 @@ export async function downloadViaChromium(
       localLines.push(seg.localPath.replace(/\\/g, '/'))
     }
     localLines.push('#EXT-X-ENDLIST')
-    fs.writeFileSync(localM3u8Path, localLines.join('\n'), 'utf-8')
+    await fs.promises.writeFile(localM3u8Path, localLines.join('\n'), 'utf-8')
 
     if (opts.onProgress) {
-      opts.onProgress({ percent: 88, speed: '转码中...', phase: 'merge' })
+      opts.onProgress({ percent: 88, speed: '合并中...', phase: 'merge' })
     }
 
     // 确保输出目录存在
     ensureDir(path.dirname(opts.output))
 
-    // ─── 阶段 4：ffmpeg 本地转码（纯本地文件，无网络） ───
-    const result = await convertLocalM3u8(localM3u8Path, opts)
+    // ─── 阶段 4：ffmpeg 本地转封装（纯本地文件，无网络） ───
+    const result = await convertLocalM3u8(localM3u8Path, totalDurationSec, opts)
 
     // 清理临时文件（仅临时目录，保留持久缓存）
     cleanupIfTemp()
@@ -326,113 +326,75 @@ export async function downloadViaChromium(
   }
 }
 
-// ─── 本地 ffmpeg 转码 ─────────────────────────────────────────────────────────
+// ─── 本地 ffmpeg 转封装（本地 HLS 播放列表 → MP4） ───────────────────────────
 
 async function convertLocalM3u8(
   localM3u8Path: string,
+  totalDurationSec: number,
   opts: ChromiumDownloadOptions
 ): Promise<boolean> {
-  return new Promise((resolve, reject) => {
-    const args: string[] = [
+  // 先写同盘临时文件，成功后原子 rename：取消/失败不会在目标路径留下半成品
+  const ext = path.extname(opts.output)
+  const base = ext ? opts.output.slice(0, opts.output.length - ext.length) : opts.output
+  const partPath = `${base}.part${ext || '.mp4'}`
+  // 清理上次崩溃可能残留的 .part
+  try { await fs.promises.unlink(partPath) } catch { /* 无残留即可 */ }
+
+  const result = await runFfmpeg({
+    args: [
       '-protocol_whitelist', 'file',
       '-allowed_extensions', 'ALL',
       '-i', localM3u8Path,
       '-c', 'copy',
       '-bsf:a', 'aac_adtstoasc',
       '-y',
-      opts.output
-    ]
-
-    const proc = spawn(getFfmpegPath(), args)
-    // 降低进程优先级，避免 ffmpeg 转码占满 CPU/IO 导致系统卡顿
-    if (process.platform === 'win32' && proc.pid) {
-      try { os.setPriority(proc.pid, os.constants.priority.PRIORITY_BELOW_NORMAL) } catch { /* ignore */ }
+      partPath
+    ],
+    // 总时长来自 #EXTINF 之和，首帧即可算出准确百分比
+    totalDuration: totalDurationSec,
+    signal: opts.abortSignal,
+    // 队列最多 8 项并发：不占用全局 currentProc / 全局取消标志，
+    // 取消只由本条目的 AbortSignal 驱动
+    registerProc: false,
+    ignoreGlobalCancel: true,
+    // 降低进程优先级，避免合并占满 IO 导致系统卡顿
+    lowerPriority: true,
+    onProc: opts.onProcCreated,
+    mapPercent: (current, total) => 88 + (total > 0 ? (current / total) * 11 : 0),
+    maxPercent: 99,
+    onProgress: (data) => {
+      if (!opts.onProgress) { return }
+      const done = data.percent >= 100
+      opts.onProgress({
+        percent: data.percent,
+        // 合并阶段 ffmpeg 的 speed 是倍速而非下载速率，统一改为阶段文案
+        speed: done ? '完成' : '合并中...',
+        etaSeconds: done ? 0 : data.etaSeconds,
+        phase: 'merge'
+      })
     }
-    if (opts.onProcCreated) {
-      opts.onProcCreated(proc)
-    }
-
-    // 响应取消信号：终止 ffmpeg 并 resolve(false)
-    const onAbort = (): void => {
-      proc.kill('SIGTERM')
-    }
-    if (opts.abortSignal) {
-      if (opts.abortSignal.aborted) {
-        proc.kill('SIGTERM')
-      } else {
-        opts.abortSignal.addEventListener('abort', onAbort, { once: true })
-      }
-    }
-
-    const MAX_STDERR_LINES = 50
-    let durationSec = 0
-    const stderrLines: string[] = []
-
-    proc.stderr.on('data', (data: Buffer) => {
-      const chunk = data.toString()
-      stderrLines.push(chunk)
-      if (stderrLines.length > MAX_STDERR_LINES) {
-        stderrLines.splice(0, stderrLines.length - MAX_STDERR_LINES)
-      }
-
-      // 提取总时长
-      if (durationSec === 0) {
-        const durMatch = chunk.match(/Duration: (\d{2}:\d{2}:\d{2}\.\d{2})/)
-        if (durMatch) {
-          durationSec = timeToSeconds(durMatch[1])
-          if (opts.onDurationDetected) {
-            opts.onDurationDetected(durationSec)
-          }
-        }
-      }
-
-      // 解析本地转码进度（88%–99%）
-      const parsed = parseProgressLine(chunk)
-      if (parsed && opts.onProgress && durationSec > 0) {
-        const current = timeToSeconds(parsed.time)
-        const segmentPercent = Math.round((current / durationSec) * 100)
-        const percent = Math.min(88 + Math.round((segmentPercent * 11) / 100), 99)
-        opts.onProgress({
-          percent,
-          // 转码阶段 ffmpeg 的 speed 是倍速（如 1.5x）而非下载速率，
-          // 直接展示会误导，统一改为阶段文案
-          speed: '转码中...',
-          phase: 'merge'
-        })
-      }
-    })
-
-    // stderr 读取本身出错时，把原因并入最终错误信息，避免只打日志丢掉现场
-    let stderrReadError = ''
-    proc.stderr.on('error', (err: Error) => {
-      stderrReadError = err.message
-    })
-
-    proc.on('close', (code: number | null) => {
-      if (opts.abortSignal) {
-        opts.abortSignal.removeEventListener('abort', onAbort)
-      }
-      if (opts.abortSignal?.aborted) {
-        resolve(false)
-        return
-      }
-      if (code === 0) {
-        if (opts.onProgress) {
-          opts.onProgress({ percent: 100, speed: '完成', etaSeconds: 0, phase: 'merge' })
-        }
-        resolve(true)
-      } else {
-        const errOutput = stderrLines.join('').slice(-500)
-        const errSuffix = stderrReadError ? `（stderr 读取失败: ${stderrReadError}）` : ''
-        reject(new Error(`FFmpeg 本地转码失败 (code: ${code}): ${errOutput}${errSuffix}`))
-      }
-    })
-
-    proc.on('error', (err: Error) => {
-      if (opts.abortSignal) {
-        opts.abortSignal.removeEventListener('abort', onAbort)
-      }
-      reject(new Error(`启动 FFmpeg 失败 (${getFfmpegPath()}): ${err.message}`))
-    })
   })
+
+  if (result.cancelled) {
+    try { await fs.promises.unlink(partPath) } catch { /* ignore */ }
+    return false
+  }
+
+  if (!result.ok) {
+    try { await fs.promises.unlink(partPath) } catch { /* ignore */ }
+    throw new Error(
+      `FFmpeg 合并失败 (code: ${result.exitCode}): ${result.stderr.tail(500)}`
+    )
+  }
+
+  try {
+    await fs.promises.rename(partPath, opts.output)
+  } catch (e) {
+    // 目标被占用等场景保留 .part，便于重试或手动恢复
+    throw new Error(
+      `写入输出文件失败 (${opts.output}): ${e instanceof Error ? e.message : String(e)}`
+    )
+  }
+
+  return true
 }

@@ -1,4 +1,4 @@
-// 下载入口与 m3u8 清晰度解析（分片下载与转码见 chromium-downloader.ts）
+// 下载入口与 m3u8 清晰度解析（分片下载与转封装见 chromium-downloader.ts）
 import { net } from 'electron'
 import { URL } from 'url'
 import { downloadViaChromium } from './chromium-downloader'
@@ -12,8 +12,6 @@ export interface DownloadOptions {
   url: string
   output: string
   headers?: Record<string, string>
-  /** 断点续传起点（秒）：设置后由 ffmpeg 用 -ss 跳过已下载内容 */
-  startTime?: number
   /** 逐项取消信号，转发给 downloadViaChromium */
   abortSignal?: AbortSignal
   /** TS 分片持久缓存目录（支持重启后续传） */
@@ -30,8 +28,6 @@ export interface DownloadOptions {
   }) => void
   /** 回调 ffmpeg 子进程，供调用方取消 */
   onProcCreated?: (proc: import('child_process').ChildProcess) => void
-  /** 首次从 ffmpeg stderr 解析出总时长时回调 */
-  onDurationDetected?: (durationSec: number) => void
 }
 
 /**
@@ -61,8 +57,7 @@ export async function downloadM3u8(opts: DownloadOptions): Promise<boolean> {
           })
         }
       : undefined,
-    onProcCreated: opts.onProcCreated,
-    onDurationDetected: opts.onDurationDetected
+    onProcCreated: opts.onProcCreated
   })
 }
 

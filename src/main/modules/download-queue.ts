@@ -236,7 +236,7 @@ export class DownloadQueueManager {
   }
 
   /** 恢复暂停的条目：置回待下载，由 scheduleTasks 拾取。
-   *  同时带上暂停时的进度，供 ffmpeg 跳过已下载内容。 */
+   *  已下载的分片命中缓存，不会重新下载。 */
   resumeItem(id: string): boolean {
     const item = this.items.find((i) => i.id === id)
     if (!item) { return false }
@@ -327,10 +327,6 @@ export class DownloadQueueManager {
   ): void {
     // 先置目标状态，避免 startDownload 的 .then/.catch 守卫把它覆盖回下载中
     item.status = targetStatus
-    // 记录续传用的进度快照（仅暂停需要，取消不需要）
-    if (targetStatus === 'paused') {
-      item.pausedAtPercent = item.progress.percent
-    }
     // 中止下载控制器（会打断 net.fetch）
     const ac = this.activeAbortControllers.get(item.id)
     if (ac) { ac.abort() }
@@ -360,7 +356,6 @@ export class DownloadQueueManager {
     item.status = 'pending'
     item.progress = { percent: 0, speed: '', eta: '' }
     item.error = undefined
-    item.pausedAtPercent = undefined
   }
 
   /** 删除队列项的片段缓存目录并清空引用（任务成功、移除或清空终态项时调用） */
@@ -450,9 +445,6 @@ export class DownloadQueueManager {
       headers: item.headers,
       abortSignal: abortController.signal,
       cacheDir: item.cacheDir,
-      startTime: item.pausedAtPercent !== undefined && item.cachedDurationSec
-        ? (item.pausedAtPercent / 100) * item.cachedDurationSec
-        : undefined,
       onProgress: (data) => {
         // 队列条目的 progress 是持久化的展示结构（字符串），进度事件里 eta 为秒数，这里转成展示文案
         item.progress = {
@@ -469,9 +461,6 @@ export class DownloadQueueManager {
       },
       onProcCreated: (proc) => {
         this.activeProcs.set(item.id, proc)
-      },
-      onDurationDetected: (sec) => {
-        item.cachedDurationSec = sec
       }
     })
       .then(() => {

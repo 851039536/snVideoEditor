@@ -9,6 +9,7 @@ import {
   clearFfmpegProc,
   isCancelled,
   wasProcCancelled,
+  killFfmpegProc,
   StderrTail,
   type ProgressCallback
 } from './ffmpeg-shared'
@@ -38,6 +39,8 @@ export interface RunFfmpegOptions {
   ignoreGlobalCancel?: boolean
   /** 进程创建回调（下载队列等需要自己持有句柄的场景） */
   onProc?: (proc: ChildProcess) => void
+  /** 逐次取消信号：abort 时终止该进程（并发操作不占用全局单例时使用） */
+  signal?: AbortSignal
   /** 每块 stderr 原文回调，供调用方解析额外信息 */
   onStderr?: (chunk: string) => void
 }
@@ -79,6 +82,19 @@ export function runFfmpeg(opts: RunFfmpegOptions): Promise<RunFfmpegResult> {
     }
     if (opts.onProc) {
       opts.onProc(proc)
+    }
+
+    // 逐次取消：该进程只响应自己的 AbortSignal，避免并发操作互相误杀
+    const signal = opts.signal
+    const onAbort = (): void => {
+      killFfmpegProc(proc)
+    }
+    if (signal) {
+      if (signal.aborted) {
+        killFfmpegProc(proc)
+      } else {
+        signal.addEventListener('abort', onAbort, { once: true })
+      }
     }
 
     const stderr = new StderrTail()
@@ -133,6 +149,9 @@ export function runFfmpeg(opts: RunFfmpegOptions): Promise<RunFfmpegResult> {
     })
 
     proc.on('close', (code: number | null) => {
+      if (signal) {
+        signal.removeEventListener('abort', onAbort)
+      }
       // 只清自己注册的引用：避免旧进程的 close 回调清掉新进程
       clearFfmpegProc(proc)
       // 双重判定：wasProcCancelled 覆盖「进程被 kill 后全局标志已被下一次操作重置」的情况
@@ -159,6 +178,9 @@ export function runFfmpeg(opts: RunFfmpegOptions): Promise<RunFfmpegResult> {
     })
 
     proc.on('error', (err: Error) => {
+      if (signal) {
+        signal.removeEventListener('abort', onAbort)
+      }
       clearFfmpegProc(proc)
       reject(new Error(`启动 FFmpeg 失败 (${getFfmpegPath()}): ${err.message}`))
     })

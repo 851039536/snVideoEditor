@@ -75,9 +75,7 @@ function normalizeItems(list: unknown[]): QueueItem[] {
       addedAt: normalizeNumber(obj.addedAt, Date.now()),
       fileName: typeof obj.fileName === 'string' && obj.fileName
         ? obj.fileName
-        : path.basename(obj.output) || DEFAULT_DOWNLOAD_FILE_NAME,
-      pausedAtPercent: normalizeOptionalNumber(obj.pausedAtPercent),
-      cachedDurationSec: normalizeOptionalNumber(obj.cachedDurationSec)
+        : path.basename(obj.output) || DEFAULT_DOWNLOAD_FILE_NAME
     })
   }
   return result
@@ -108,9 +106,4 @@ function normalizeHeaders(value: unknown): Record<string, string> | undefined {
 /** 有限数字校验，非法值回退为默认值 */
 function normalizeNumber(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback
-}
-
-/** 可选数字校验，非法值返回 undefined */
-function normalizeOptionalNumber(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
 }
