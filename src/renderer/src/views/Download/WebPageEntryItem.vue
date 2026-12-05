@@ -249,6 +249,7 @@ async function enqueueEntry(): Promise<void> {
         @click="handleParse"
         :disabled="parsingId !== ''"
         class="btn-secondary !px-2 !py-1 text-xs flex items-center gap-1 flex-shrink-0"
+        title="解析网页并提取 m3u8；遇到反爬验证页会自动重试，最多 3 次"
       >
         <Search v-if="parsingId !== entry.id" :size="12" />
         <span v-if="parsingId === entry.id">解析中...</span>

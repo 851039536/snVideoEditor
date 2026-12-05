@@ -301,6 +301,80 @@ wrapOperation<Pick<BatchCryptoOptions, 'files' | 'password'>>(
 3. 提取后父文件是否反而更难读？——是 → 不要提取
 4. 这是同一问题的第 3 次出现吗？——不是 → 等到第 3 次再抽象
 
+## 架构原则（6 大原则）
+
+基于 universal-arch-skill 审查规范，新增功能必须遵守：
+
+| #   | 原则               | 核心要求                                                                                                                   |
+| --- | ------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| 1   | 功能模块化         | 每个视图独立目录，含主视图 + `types/index.ts`（禁止接口散落在 .vue 中）                                                    |
+| 2   | 注册完整性         | 新增视图同步更新 `config/features.ts` + `router/index.ts`（共 2 处），不得遗漏                                             |
+| 3   | 类型安全单一数据源 | 功能列表在 `config/features.ts` 统一定义，`HomeView`/`SideNav` 均从此导入                                                  |
+| 4   | 统一入口           | 跨功能操作通过 IPC（`wrapOperation`）或 `stores/` (Pinia)，禁止直接 `fetch()`/`new CustomEvent()`/`document.execCommand()` |
+| 5   | 设计 Token         | 禁止硬编码颜色/间距/字体，全部使用 CSS 变量或 Tailwind utility class                                                       |
+| 6   | 样式分离           | `.vue` 文件 `<style>` 优先使用 `@use` 导入外部 SCSS，禁止大量内联样式（>10 行）                                            |
+
+### 新增功能注册清单
+
+```
+1. 创建 views/<FeatureName>/ 目录 + 主视图 + types/index.ts
+2. 在 config/features.ts 添加 FEATURE_CONFIG 条目
+3. 在 router/index.ts 添加路由记录
+```
+
+> `HomeView` 和 `SideNav` 自动从 `config/features.ts` 派生，无需手动同步。
+
+### preload 类型规则
+
+- `ElectronAPI` 契约与 IPC 共享类型统一在 `src/preload/types.ts`，`index.d.ts` 只做转发 + `declare global`，禁止重复声明
+- 跨进程数据模型统一在 `@shared/models.ts`，主进程模块与 preload 均 re-export，禁止各自重抄
+- `electronAPI` 实现必须标注 `: ElectronAPI`，让契约与实现的漂移在编译期暴露
+
+## 样式分离规则（强制）
+
+### 禁止
+
+- `.vue` 文件中 `<style>` 内联超过 10 行 SCSS 代码
+- 硬编码 `border-radius: Npx`（应使用 `var(--radius-*)`）
+- 硬编码 `font-family`（应使用 `var(--font-sans)` / `var(--font-mono)`）
+- 硬编码 hex 颜色（应使用 `var(--color-*)` 或 `hsl(var(--*))`）
+- 非标准过渡时长（统一使用 `var(--transition-*)`）
+
+### 共享样式
+
+- 提取跨视图重复样式到 `assets/styles/_<name>.scss`（下划线前缀 = SCSS partial）
+- 视图通过 `<style scoped>` 内 `@use` 导入，用 CSS 变量传递差异参数
+- **⚠️ `@use` 必须放在 `<style>` 块的第一行**（SCSS 规范要求），CSS 变量覆盖放在 `@use` 之后
+- 示例：`_timeline.scss` 被 `SplitMergeView` 和 `GifConvertView` 共享
+
+  ```scss
+  <style scoped>
+  @use "../../assets/styles/timeline";  // ← 必须第一行
+
+  .timeline-track {
+    --timeline-height: 48px;  // CSS 变量覆盖放在 @use 之后
+  }
+  </style>
+  ```
+
+## 设计 Token 速查表
+
+| Token                 | 值                                                     | 用途                                 |
+| --------------------- | ------------------------------------------------------ | ------------------------------------ |
+| `--font-sans`         | `'PingFang SC', 'Microsoft YaHei', sans-serif`         | 系统字体栈                           |
+| `--font-mono`         | `'JetBrains Mono', 'Fira Code', 'Consolas', monospace` | 等宽字体栈                           |
+| `--font-size-base`    | `14px`                                                 | 基准字号                             |
+| `--transition-fast`   | `0.12s`                                                | 所有 UI 交互过渡（按钮/hover/focus） |
+| `--transition-normal` | `0.2s`                                                 | 面板展开/收起                        |
+| `--transition-slow`   | `0.3s`                                                 | 页面过渡/导航切换                    |
+| `--radius-sm`         | `4px`                                                  | 标签/徽章/微控件                     |
+| `--radius-base`       | `6px`                                                  | 输入框/小控件                        |
+| `--radius-md`         | `8px`                                                  | 卡片/section                         |
+| `--radius-lg`         | `12px`                                                 | 弹窗/主面板                          |
+| `--z-panel`           | `10`                                                   | 浮动面板                             |
+| `--z-overlay`         | `20`                                                   | 遮罩层                               |
+| `--z-modal`           | `50`                                                   | 模态弹窗                             |
+
 ## 文档
 
 - `docs/main-process-contracts.md`：操作锁语义 / 取消模型 / 进度事件 schema / IPC 通道命名四条隐含契约——改动对应代码必须同步该文档

@@ -443,7 +443,7 @@ onUnmounted(() => {
             </button>
           </div>
           <p class="text-xs text-text-muted mt-2">
-            支持标准 HLS / m3u8 流媒体地址。对于视频网站，可输入网页地址后点击"从网页提取"自动获取真实链接。
+            支持标准 HLS / m3u8 流媒体地址。对于视频网站，可输入网页地址后点击"从网页提取"自动获取真实链接。遇到反爬验证页会自动重试（最多 3 次），请耐心等待。
           </p>
           <p v-if="variantsLoading" class="text-xs text-accent-blue mt-1.5">正在检测清晰度...</p>
 
