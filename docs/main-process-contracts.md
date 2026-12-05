@@ -8,12 +8,13 @@
 
 ## 1. 操作锁语义
 
-入口：`acquireLock(lockType, { leaseMs?, onLeaseExpired? })` → `LockHandle { held, release() }`。
+入口：`acquireLock(lockType, { leaseMs?, onLeaseExpired? })` → `LockHandle { held, renew(), release() }`。
 
 | 约定 | 行为 | 为什么 |
 | --- | --- | --- |
 | **不排队** | 已有操作持锁时立即抛 `OperationBusyError`（文案：`已有操作 "x" 正在运行，请等待其完成后再试`） | 排队会让用户以为"点了没反应"；立即失败 + 明确文案更可预期 |
-| **默认租期 30s** | `leaseMs` 缺省 30s；加解密传 30min，`batchSpeedMerge` / `batchConvertFormat` / TTS 批量传 10min | 租期是"兜底"而非"限制"：长任务必须显式给足，否则会被当作失控操作中止 |
+| **默认租期 30s** | `leaseMs` 缺省 30s；压缩传 5min（进度心跳会持续续租），加解密传 30min，`batchSpeedMerge` / `batchConvertFormat` / TTS 批量传 10min | 租期是"兜底"而非"限制"：长任务必须显式给足，否则会被当作失控操作中止 |
+| **进度心跳续租** | `wrapOperation` 在每次进度事件（节流 1s）调用 `lock.renew()` 重置租期 | 压缩/转码耗时远超 30s，只靠初始租期会把正常运行误杀，留下无法播放的半截 mp4 |
 | **租期到期 = 先中止再解锁** | 到点先执行 `onLeaseExpired`（`main/ipc/operation.ts` 的 `abortActiveOperation`），再强制释放 | 只解锁不中止 → 两个 ffmpeg/加密任务并发写盘 |
 | **释放带归属校验** | `handle.release()` 只清自己持有的锁（`current === state` 才清） | 旧操作的 `finally` 不得释放新操作刚拿到的锁 |
 | **必须 await 才能持锁** | `wrapOperation` 内是 `return await executor(...)` | 少了 `await`，`finally` 立刻执行，锁形同虚设（第六批修过这个真缺陷） |

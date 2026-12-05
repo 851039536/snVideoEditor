@@ -114,11 +114,15 @@ src/
 ```ts
 wrapOperation<Pick<XOptions, 'input' | 'output'>>(channel, lockType, progressType, actualHandler);
 
-// 可选第 5 参数是锁租期（毫秒），长任务必须按实际耗时给足
+// 可选第 5 参数是锁租期（毫秒），表示「最长无进度时间」而非总耗时上限：
+// 每次进度事件会自动续租（节流 1s），因此只需给一个足够宽的心跳间隔
 wrapOperation<Pick<BatchCryptoOptions, 'files' | 'password'>>(
   'crypto:batchDecrypt', 'crypto', 'decrypt', (opts) => batchProcessFiles(false, opts), 30 * 60 * 1000
 );
 ```
+
+- 租期到期会先 `abortActiveOperation()`（kill ffmpeg / 中止加密）再强制解锁，**不会保留半成品**：`runSinglePass` / `runTwoPass` 在取消或失败时会 `disposePath(output)`，因为 ffmpeg 被中止时不会写 moov，落盘文件必然无法播放（Windows 报 0xc00d36c4）
+- 不带进度回调的操作必须显式给足租期；带进度的长任务（压缩/转码）传 5min 量级即可，靠心跳续租
 
 - `onProgress` 由包装器注入（业务函数收敛 `opts: TOpts & { onProgress }`），调用方不再写 `{ ...opts, onProgress }`
 - `lockType`：操作锁标识（如 `'split'`、`'compress'`、`'crypto'`），同一时刻只允许一个操作
@@ -136,6 +140,18 @@ wrapOperation<Pick<BatchCryptoOptions, 'files' | 'password'>>(
 4. 系统 PATH
 
 所有候选路径在 Windows 上通过 `spawnSync <bin> -version` 验证可执行性（因为企业 Windows 的 AV 可能阻止二进制运行）。所有 fallback 失败时抛出中文错误信息。
+
+## 用户配置保护（强制）
+
+压缩相关的用户可配项与默认值属于用户资产，**未经明确要求一律不得改动**：
+
+- 禁止修改的配置面：
+  - `CompressPreset` 的任何字段（CRF、分辨率、视频码率、编码器、音频码率、CPU/NVENC 预设、2-Pass 开关）与其在 UI 中的选项集合
+  - `src/renderer/src/stores/settings.ts` 中的 `DEFAULT_COMPRESS_PRESET`
+  - `localStorage` 中已持久化的预设（`snve-compress-preset`）：禁止静默迁移、重写或"纠正"用户已保存的值
+  - 把用户选择改写为其他编码参数的隐式映射（如多声道强制 `-ac 2`、NVENC `cq = crf + N` 偏移），同样需先经用户同意
+- 允许改动的范围：不改变用户参数语义的格式/兼容性修复（等比缩放不放大、`-tag:v hvc1`、`-pix_fmt`、2-Pass 跳过音频与进度映射、体积预估模型、编码失败回退链）
+- 需要改上述受保护项时：先在回复中点明具体字段、改动前后取值与影响，得到用户明确答复后再动手；不得"顺手"顺带修改
 
 ## 加密格式（crypto.ts）
 

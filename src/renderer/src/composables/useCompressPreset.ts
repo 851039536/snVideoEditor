@@ -4,7 +4,7 @@ import type { ComputedRef } from 'vue'
 import { useSettingsStore } from '@/stores/settings'
 import type { CompressPreset } from '@/stores/settings'
 import { isGpuCodec, isVp9Codec } from '@/utils/codec'
-import type { FileEntry } from '@/types/file'
+import type { FileEntry, VideoMeta } from '@/types/file'
 
 /** 分辨率 → 推荐码率联动表 */
 const RESOLUTION_BITRATE: Record<string, string> = {
@@ -20,6 +20,45 @@ function estimateRatio(crf: number): number {
     return 0.7
   }
   return Math.max(0.02, 0.7 * Math.pow(2, -(crf - 18) / 6))
+}
+
+/** 码率字符串 → kbps（支持 '4000k' / '4M'）；无法解析返回 0 */
+function parseBitrateKbps(bitrate: string): number {
+  const match = bitrate.match(/^(\d+(?:\.\d+)?)([kKmM]?)$/)
+  if (!match) {
+    return 0
+  }
+  const value = parseFloat(match[1])
+  return match[2].toLowerCase() === 'm' ? value * 1024 : value
+}
+
+/** 编码器在同等画质下的体积系数（H.264 软编码为基准 1.0） */
+function codecSizeFactor(codec: string): number {
+  if (codec.includes('265') || codec.includes('hevc')) {
+    return 0.8
+  }
+  if (codec.includes('qsv')) {
+    return 1.2
+  }
+  return 1
+}
+
+/** 把当前 CRF 换算到 x264 的 0~51 尺度（VP9 用 0~63，两套尺度不能直接混用） */
+function toX264CrfScale(codec: string, crf: number): number {
+  return isVp9Codec(codec) ? (crf * 51) / 63 : crf
+}
+
+/** 输出分辨率相对源视频的像素数占比（同 CRF 下码率与像素数近似成正比） */
+function pixelAreaRatio(meta: VideoMeta, resolution: string): number {
+  const match = resolution.match(/^(\d+):(\d+)$/)
+  if (!match || !meta.width || !meta.height) {
+    return 1
+  }
+  const boxWidth = parseInt(match[1], 10)
+  const boxHeight = parseInt(match[2], 10)
+  // 与 ffmpeg 侧一致：只缩小不放大
+  const scale = Math.min(1, boxWidth / meta.width, boxHeight / meta.height)
+  return Math.max(0.1, scale * scale)
 }
 
 export function useCompressPreset(): {
@@ -115,33 +154,30 @@ export function useCompressPreset(): {
   }
 
   function estimateOutputSize(entry: FileEntry): string {
-    if (!entry.meta || entry.meta.size === 0) {
+    const meta = entry.meta
+    if (!meta || meta.size === 0) {
       return '未知'
     }
 
-    if (params.bitrate && entry.meta.duration > 0) {
-      // Fixed bitrate mode: size ≈ bitrate × duration / 8
-      const bpsMatch = params.bitrate.match(/^(\d+)k?$/)
-      if (bpsMatch) {
-        const kbps = parseInt(bpsMatch[1], 10)
-        const audioKbps = parseInt(params.audioBitrate) || 32
-        const totalKbps = kbps + audioKbps
-        const estMB = (totalKbps * 1000 * entry.meta.duration) / 8 / (1024 * 1024)
+    // 固定码率模式：体积 ≈ (视频码率 + 音频码率) × 时长 / 8
+    if (params.bitrate && meta.duration > 0) {
+      const videoKbps = parseBitrateKbps(params.bitrate)
+      if (videoKbps > 0) {
+        const audioKbps = parseInt(params.audioBitrate, 10) || 32
+        const totalKbps = videoKbps + audioKbps
+        const estMB = (totalKbps * 1000 * meta.duration) / 8 / (1024 * 1024)
         return `${Math.max(1, Math.round(estMB))} MB`
       }
     }
 
-    // CRF mode with codec factor
-    const originalMB = entry.meta.size / (1024 * 1024)
+    // CRF 模式：源体积 × CRF 比例 × 编码器系数 × 输出像素占比
+    const originalMB = meta.size / (1024 * 1024)
     // CRF < 18 (near-lossless / lossless) typically produces larger or equal files
     if (params.crfValue < 18) {
       return '≥ 原文件'
     }
-    const ratio = estimateRatio(params.crfValue)
-    // H.265/HEVC/VP9 ~30% more efficient than H.264
-    const codecFactor =
-      params.codec.includes('265') || params.codec.includes('hevc') || isVp9.value ? 0.7 : 1.0
-    const estMB = originalMB * ratio * codecFactor
+    const ratio = estimateRatio(toX264CrfScale(params.codec, params.crfValue))
+    const estMB = originalMB * ratio * codecSizeFactor(params.codec) * pixelAreaRatio(meta, params.resolution)
     return `${Math.max(1, Math.round(estMB))} MB`
   }
 

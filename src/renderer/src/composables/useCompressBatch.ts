@@ -31,6 +31,9 @@ const compressResult = ref<CompressResultItem[]>([])
 const errorMsg = ref('')
 let runId = 0
 
+// 本次运行中压缩后体积未减小的文件提示（由 applyFailures 统一拼进 errorMsg）
+let grownWarning = ''
+
 // 当前运行批次的文件快照——进度监听器通过索引映射文件状态
 const runSnapshot = ref<FileEntry[]>([])
 
@@ -146,6 +149,7 @@ export function useCompressBatch(opts: {
     }
     // 构建 outputPath → FileEntry 映射，将查找从 O(n) 降为 O(1)
     const outputPathMap = new Map(snapshot.map((f) => [f.outputPath, f]))
+    const grownNames: string[] = []
     for (const r of results) {
       if (!r) {
         continue
@@ -161,13 +165,21 @@ export function useCompressBatch(opts: {
             /* 保持 0 */
           }
         }
+        const fileName = getFileName(r.outputPath)
         compressResult.value.push({
-          fileName: getFileName(r.outputPath),
+          fileName,
           originalSize,
           compressedSize: r.fileInfo.size
         })
+        // 已经高度压缩的源在低 CRF / 高分辨率下可能越压越大，需明确提示
+        if (originalSize > 0 && r.fileInfo.size >= originalSize) {
+          grownNames.push(fileName)
+        }
         fileStatuses.value[original.path] = 'completed'
       }
+    }
+    if (grownNames.length > 0) {
+      grownWarning = `⚠️ ${grownNames.length} 个文件压缩后体积未减小（可降低分辨率或提高 CRF 后重试）: ${grownNames.join('、')}`
     }
     return true
   }
@@ -201,10 +213,16 @@ export function useCompressBatch(opts: {
         (errorMsg.value ? errorMsg.value + '\n' : '') +
         `⚠️ ${result.fallbacks.length} 个文件因 GPU 驱动不兼容已自动回退 CPU 编码: ${fallbackNames}`
     }
+
+    // 体积未减小的提示（在成功流程中收集，避免被上面的失败文案覆盖）
+    if (grownWarning) {
+      errorMsg.value = (errorMsg.value ? errorMsg.value + '\n' : '') + grownWarning
+    }
   }
 
   async function startCompress(): Promise<void> {
     errorMsg.value = ''
+    grownWarning = ''
     compressResult.value = []
 
     const snapshot = prepareRun()
@@ -224,7 +242,7 @@ export function useCompressBatch(opts: {
       // 无论组件是否仍挂载，都终结全局进度状态，
       // 确保 ProgressPanel 在用户切走再切回时也能正确显示完成态。
       const allFailed = result.failed.length > 0 && result.successFiles.length === 0
-      if (allFailed) {
+      if (allFailed || result.cancelled) {
         progressStore.reset()
       } else {
         progressStore.finish()
@@ -237,6 +255,12 @@ export function useCompressBatch(opts: {
         return
       }
       applyFailures(result, snapshot)
+      // 取消（含被租期兜底中止）不能被当成"完成"，否则用户会去打开半截文件
+      if (result.cancelled) {
+        errorMsg.value =
+          (errorMsg.value ? errorMsg.value + '\n' : '') +
+          '⚠️ 压缩已取消，未完成的输出文件已删除，可重新开始'
+      }
     } catch (e) {
       // 失败：释放全局进度状态，记录错误信息
       progressStore.reset()

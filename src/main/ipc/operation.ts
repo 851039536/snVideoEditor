@@ -27,12 +27,16 @@ function sendProgress(event: Electron.IpcMainInvokeEvent, data: ProgressInfo): v
   event.sender.send('operation:progress', data);
 }
 
+/** 进度心跳续租的最小间隔：控制在 1s，避免每个进度事件都重建定时器 */
+const RENEW_INTERVAL_MS = 1000;
+
 /**
  * 注册操作类 IPC handler：获取操作锁 → 注入 onProgress 转发进度 → 无论成败都释放锁。
  * 调用方只需传「通道 + 锁标识 + 进度类型 + 业务函数」，不再手写 try/finally 与进度透传。
  *
  * 注意：executor 必须 await 完成（`return await executor(...)`），否则 finally 会在操作
  * 启动后立刻释放锁，导致并发操作不受控。租期到期时由 lock 回调 abortActiveOperation() 中止操作。
+ * 进度事件同时作为心跳续租：只要还在出进度就证明操作存活，长任务不会被默认 30s 误杀。
  */
 export function wrapOperation<TOpts extends object>(
   channel: string,
@@ -44,11 +48,17 @@ export function wrapOperation<TOpts extends object>(
   ipcMain.handle(channel, async (event, opts: TOpts) => {
     // 租期到期说明操作已失控：先中止它，再由 lock 强制释放，避免永久锁死全部功能
     const lock = acquireLock(lockType, { leaseMs: timeoutMs, onLeaseExpired: abortActiveOperation });
+    let lastRenewAt = 0;
     try {
       // 必须 await：直接 return 会让 finally 立刻执行，锁形同虚设
       return await executor({
         ...opts,
         onProgress: (data) => {
+          const now = Date.now();
+          if (now - lastRenewAt >= RENEW_INTERVAL_MS) {
+            lastRenewAt = now;
+            lock.renew();
+          }
           sendProgress(event, { ...data, type: progressType });
         }
       });

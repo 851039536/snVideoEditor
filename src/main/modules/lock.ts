@@ -37,6 +37,11 @@ export interface AcquireLockOptions {
 export interface LockHandle {
   /** 是否仍持有锁（租期强制释放后为 false） */
   readonly held: boolean
+  /**
+   * 续租：仍在持有时把租期重置为一个完整租期。
+   * 长任务应在进度回调里调用（心跳），否则会被当作失控操作中止。
+   */
+  renew(leaseMs?: number): void
   /** 释放锁；仅当仍由本句柄持有时生效 */
   release(): void
 }
@@ -55,23 +60,37 @@ export function acquireLock(type: string, opts: AcquireLockOptions = {}): LockHa
   const state: LockState = { type, leaseTimer: null, held: true }
   current = state
 
-  state.leaseTimer = setTimeout(() => {
-    // 已释放或已被新操作接管时什么都不做
-    if (!state.held || current !== state) {
-      return
+  /** 重新计时：租期到期视为操作失控，先回调中止、再强制释放 */
+  const armLease = (ms: number): void => {
+    if (state.leaseTimer !== null) {
+      clearTimeout(state.leaseTimer)
+      state.leaseTimer = null
     }
-    logger.warn(`操作 "${state.type}" 超过租期 (${leaseMs / 1000}s)，已强制中止并释放锁`)
-    try {
-      opts.onLeaseExpired?.()
-    } catch (e) {
-      logger.warn('租期到期回调执行失败：', e)
-    }
-    releaseState(state)
-  }, leaseMs)
+    state.leaseTimer = setTimeout(() => {
+      // 已释放或已被新操作接管时什么都不做
+      if (!state.held || current !== state) {
+        return
+      }
+      logger.warn(`操作 "${state.type}" 超过租期 (${Math.round(ms / 1000)}s)，已强制中止并释放锁`)
+      try {
+        opts.onLeaseExpired?.()
+      } catch (e) {
+        logger.warn('租期到期回调执行失败：', e)
+      }
+      releaseState(state)
+    }, ms)
+  }
+
+  armLease(leaseMs)
 
   return {
     get held(): boolean {
       return state.held
+    },
+    renew: (nextLeaseMs?: number) => {
+      if (state.held && current === state) {
+        armLease(nextLeaseMs ?? leaseMs)
+      }
     },
     release: () => {
       releaseState(state)

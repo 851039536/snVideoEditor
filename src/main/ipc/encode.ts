@@ -22,6 +22,12 @@ import type {
 } from '../modules/ffmpeg';
 import { wrapOperation } from './operation';
 
+/**
+ * 压缩租期（毫秒）：进度事件会持续续租，只有连续 5 分钟无进度才判定失控。
+ * 缺省 30s 会把正常的长视频压缩误杀，留下无法播放的半截 mp4。
+ */
+const COMPRESS_LEASE_MS = 5 * 60 * 1000;
+
 /** 注册所有重编码类操作通道（共用全局操作锁） */
 export function registerEncodeHandlers(): void {
   wrapOperation<
@@ -29,13 +35,14 @@ export function registerEncodeHandlers(): void {
       CompressOptions,
       'input' | 'output' | 'crf' | 'resolution' | 'bitrate' | 'codec' | 'audioBitrate' | 'preset' | 'nvencPreset' | 'twoPass'
     >
-  >('video:compress', 'compress', 'compress', compressVideo);
+  >('video:compress', 'compress', 'compress', compressVideo, COMPRESS_LEASE_MS);
 
   wrapOperation<Pick<BatchCompressOptions, 'files'>>(
     'video:batchCompress',
     'compress',
     'compress',
-    batchCompress
+    batchCompress,
+    COMPRESS_LEASE_MS
   );
 
   wrapOperation<

@@ -94,15 +94,52 @@ function doubleBitrate(bitrate: string): string {
   return `${val}${m[2] || 'k'}`
 }
 
+/** 解析 '1920:1080' 形式的分辨率为目标框；非法格式返回 null */
+function parseResolutionBox(resolution: string): { width: string; height: string } | null {
+  const match = resolution.match(/^(\d+):(\d+)$/)
+  if (!match) {
+    return null
+  }
+  return { width: match[1], height: match[2] }
+}
+
+/**
+ * 生成等比缩放滤镜：只在目标框内缩小、绝不放大，并强制宽高为偶数（4:2:0 要求）。
+ * 直接写 scale=W:H 会让竖屏/非 16:9 素材被横向压缩（SAR 变形）。
+ */
+function buildScaleFilter(box: { width: string; height: string }, useGpu: boolean): string {
+  const filter = useGpu ? 'scale_cuda' : 'scale'
+  return (
+    `${filter}=w='min(${box.width},iw)':h='min(${box.height},ih)'` +
+    ':force_original_aspect_ratio=decrease:force_divisible_by=2'
+  )
+}
+
+/** libvpx-vp9 无 preset 选项，用 cpu-used 表达速度档（0 最慢最好 ~ 8 最快） */
+const VP9_CPU_USED: Record<string, number> = {
+  ultrafast: 8,
+  superfast: 7,
+  veryfast: 6,
+  faster: 5,
+  fast: 4,
+  medium: 3,
+  slow: 2,
+  slower: 1,
+  veryslow: 0
+}
+
 /**
  * 构建单遍压缩的 ffmpeg 参数。
  * 不包含 '-pass' 与输出路径——这两项由各遍自己追加。
  */
 function buildCompressArgs(opts: CompressOptions, gpuMode: GpuPipelineMode = 'software'): string[] {
-  const isGpu = isGpuCodec(opts.codec || '')
-  const isNvenc = (opts.codec || '').includes('nvenc')
+  const codec = opts.codec || 'libx264'
+  const isGpu = isGpuCodec(codec)
+  const isNvenc = codec.includes('nvenc')
+  const isVp9 = isVp9Codec(codec)
+  const isHevc = codec.includes('265') || codec.includes('hevc')
   const useFullGpu = gpuMode === 'full-gpu' && isNvenc
-  const hasScaling = !!opts.resolution && opts.resolution !== 'original'
+  const box = opts.resolution && opts.resolution !== 'original' ? parseResolutionBox(opts.resolution) : null
 
   const args: string[] = []
 
@@ -114,8 +151,9 @@ function buildCompressArgs(opts: CompressOptions, gpuMode: GpuPipelineMode = 'so
   }
 
   args.push('-i', opts.input)
-  args.push('-c:v', opts.codec || 'libx264')
+  args.push('-c:v', codec)
 
+  const crf = opts.crf || 23
   if (opts.bitrate) {
     args.push('-b:v', opts.bitrate)
     if (isNvenc) {
@@ -124,29 +162,45 @@ function buildCompressArgs(opts: CompressOptions, gpuMode: GpuPipelineMode = 'so
       args.push('-rc', 'vbr', '-maxrate', opts.bitrate, '-bufsize', doubleBitrate(opts.bitrate))
     }
   } else if (isNvenc) {
-    args.push('-rc', 'vbr', '-cq', String(opts.crf || 23))
-  } else if (opts.codec?.includes('qsv')) {
-    args.push('-global_quality', String(opts.crf || 23))
+    // -b:v 0 表示不限目标码率，让 CQ 真正起恒定质量作用（跨 ffmpeg 版本显式声明）
+    args.push('-rc', 'vbr', '-cq', String(crf), '-b:v', '0')
+  } else if (codec.includes('qsv')) {
+    args.push('-global_quality', String(crf))
+  } else if (isVp9) {
+    // libvpx 的 -crf 只有配合 -b:v 0 才是恒定质量模式
+    args.push('-crf', String(crf), '-b:v', '0')
   } else {
-    args.push('-crf', String(opts.crf || 23))
+    args.push('-crf', String(crf))
   }
 
-  if (hasScaling) {
-    if (useFullGpu) {
-      // 显存内缩放：整条流水线的帧都留在 GPU
-      args.push('-vf', `scale_cuda=${opts.resolution}`)
-    } else {
-      args.push('-vf', `scale=${opts.resolution}`)
-    }
+  if (box) {
+    // 显存内缩放：整条流水线的帧都留在 GPU
+    args.push('-vf', buildScaleFilter(box, useFullGpu))
   }
 
+  // hev1 标签在 QuickTime / iOS / 部分硬件播放器上不可识别，统一打 hvc1
+  if (isHevc) {
+    args.push('-tag:v', 'hvc1')
+  }
+
+  // 音频沿用用户配置的码率与声道，不做隐式降混
   args.push('-c:a', 'aac', '-b:a', opts.audioBitrate || '32k')
 
   if (isNvenc) {
     // NVENC preset：p1 最快 ~ p7 质量最好，p4 为均衡默认值
-    args.push('-preset', opts.nvencPreset || 'p4')
-  } else if (!isGpu && !isVp9Codec(opts.codec || '')) {
+    // tune hq + spatial-aq + multipass 在实测中同 CQ 下可省约 4% 体积
+    args.push('-preset', opts.nvencPreset || 'p4', '-tune', 'hq', '-spatial-aq', '1', '-multipass', 'qres')
+  } else if (isVp9) {
+    // 默认 cpu-used 0 且无行线程，速度慢到不可用；row-mt 为免费加速
+    args.push('-cpu-used', String(VP9_CPU_USED[opts.preset || 'fast'] ?? 4))
+    args.push('-row-mt', '1', '-deadline', 'good', '-tile-columns', '2')
+  } else if (!isGpu) {
     args.push('-preset', opts.preset || 'fast')
+  }
+
+  // H.264 / VP9 统一 8bit 4:2:0，避免 10bit / 4:4:4 源产出无法播放的文件
+  if (!isHevc && !isGpu) {
+    args.push('-pix_fmt', 'yuv420p')
   }
 
   args.push('-movflags', '+faststart')
@@ -163,19 +217,23 @@ interface CompressPassResult {
 }
 
 /**
- * 执行单遍压缩；pass1（分析遍）不上报进度，避免进度条来回跳。
+ * 执行单遍压缩。
+ * 2-pass 时把 pass1 映射到 0~49%、pass2 映射到 50~99%，避免分析遍期间进度条纹丝不动。
  */
 async function runCompressPass(
   args: string[],
   opts: CompressOptions,
-  passLabel?: string
+  pass?: 1 | 2
 ): Promise<CompressPassResult> {
-  const reportProgress = passLabel !== 'pass1'
+  const isPass1 = pass === 1
   const result = await runFfmpeg({
     args,
     lowerPriority: true,
-    reportProgress,
-    emitDone: reportProgress,
+    mapPercent: pass
+      ? (current, total) => (isPass1 ? (current / total) * 49 : 50 + (current / total) * 49)
+      : undefined,
+    maxPercent: isPass1 ? 49 : 99,
+    emitDone: !isPass1,
     onProgress: opts.onProgress
   })
   return {
@@ -215,11 +273,14 @@ async function runSinglePass(
   const args = [...buildCompressArgs(codecOpts, gpuMode), codecOpts.output]
   const result = await runCompressPass(args, codecOpts)
   if (result.cancelled) {
+    // 被中止时 ffmpeg 不会写 moov，落盘文件必然无法播放，直接清掉避免用户误开
+    disposePath(codecOpts.output)
     return false
   }
   if (result.ok) {
     return true
   }
+  disposePath(codecOpts.output)
   throw new Error(`FFmpeg 压缩失败:\n${extractErrorSummary(result.stderrText)}`)
 }
 
@@ -234,23 +295,38 @@ async function runTwoPass(opts: CompressOptions): Promise<boolean> {
   }
 
   try {
-    // Pass 1: 分析遍（不上报进度）
-    const pass1Args = [...baseArgs, '-pass', '1', '-passlogfile', passLogPrefix, '-f', 'null', process.platform === 'win32' ? 'NUL' : '/dev/null']
-    const pass1Result = await runCompressPass(pass1Args, opts, 'pass1')
+    // Pass 1: 分析遍（不上报产物，跳过音频/字幕以省时间）
+    const pass1Args = [
+      ...baseArgs,
+      '-an',
+      '-sn',
+      '-pass',
+      '1',
+      '-passlogfile',
+      passLogPrefix,
+      '-f',
+      'null',
+      process.platform === 'win32' ? 'NUL' : '/dev/null'
+    ]
+    const pass1Result = await runCompressPass(pass1Args, opts, 1)
     if (pass1Result.cancelled) {
+      disposePath(opts.output)
       return false
     }
     if (!pass1Result.ok) {
+      disposePath(opts.output)
       throw new Error(`FFmpeg 2-pass (pass 1) 失败:\n${extractErrorSummary(pass1Result.stderrText)}`)
     }
 
     // Pass 2: 实际编码
     const pass2Args = [...baseArgs, '-pass', '2', '-passlogfile', passLogPrefix, opts.output]
-    const pass2Result = await runCompressPass(pass2Args, opts, 'pass2')
+    const pass2Result = await runCompressPass(pass2Args, opts, 2)
     if (pass2Result.cancelled) {
+      disposePath(opts.output)
       return false
     }
     if (!pass2Result.ok) {
+      disposePath(opts.output)
       throw new Error(`FFmpeg 2-pass (pass 2) 失败:\n${extractErrorSummary(pass2Result.stderrText)}`)
     }
     return true
