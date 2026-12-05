@@ -5,6 +5,7 @@ import type { ProgressCallback } from './ffmpeg-shared'
 import { resetCancelled, isGpuCodec, isVp9Codec } from './ffmpeg-shared'
 import { runFfmpeg } from './ffmpeg-runner'
 import { runBatch } from './batch-runner'
+import { getVideoMeta } from './ffmpeg-probe'
 import { disposePath } from './fs-utils'
 import { createLogger } from './logger'
 import { toMessage } from './errors'
@@ -243,6 +244,75 @@ async function runCompressPass(
   }
 }
 
+/**
+ * 尾部完整性探测：解复用它最后 2 秒（`-c copy`，不解码，几乎不耗时）。
+ * faststart 的 mp4 被截断后容器头仍然完好（ffprobe 照样能报出时长），
+ * 只有真正读最后一段数据才会暴露 "partial file" / Invalid NAL。
+ * 返回空串表示干净；否则返回可用于展示的错误摘要。
+ */
+async function probeOutputTail(outputPath: string): Promise<string> {
+  const result = await runFfmpeg({
+    args: [
+      '-v',
+      'error',
+      '-sseof',
+      '-2',
+      '-i',
+      outputPath,
+      '-map',
+      '0:v:0',
+      '-c',
+      'copy',
+      '-f',
+      'null',
+      process.platform === 'win32' ? 'NUL' : '/dev/null'
+    ],
+    registerProc: false,
+    reportProgress: false,
+    emitDone: false,
+    ignoreGlobalCancel: true
+  })
+  // 合法产物在 -v error 下不应有任何 stderr；出现即视为数据不完整
+  const stderrText = result.stderr.toString().trim()
+  if (!result.ok) {
+    return stderrText || `尾部校验进程异常退出 (code=${result.exitCode})`
+  }
+  return stderrText
+}
+
+/**
+ * 校验压缩产物：容器可解析出视频流与时长，且尾部数据完整，才算成功。
+ * 不通过说明文件不完整（如进程被中止后留下的半截文件），删除并转为失败，
+ * 避免界面显示"完成"、用户却打不开文件。
+ */
+async function verifyCompressedOutput(outputPath: string): Promise<void> {
+  if (!fs.existsSync(outputPath)) {
+    throw new Error(`压缩输出文件缺失: ${outputPath}`)
+  }
+
+  let invalidReason = ''
+  try {
+    const meta = await getVideoMeta(outputPath)
+    if (meta.width <= 0 || meta.height <= 0 || meta.duration <= 0) {
+      invalidReason = '未解析到有效的视频流或时长'
+    }
+  } catch (e) {
+    invalidReason = toMessage(e)
+  }
+
+  if (!invalidReason) {
+    invalidReason = await probeOutputTail(outputPath)
+  }
+
+  if (!invalidReason) {
+    return
+  }
+
+  logger.error('压缩产物校验失败，删除输出：', outputPath, invalidReason.slice(0, 200))
+  disposePath(outputPath)
+  throw new Error(`压缩结果校验失败，已删除损坏的输出文件: ${invalidReason.slice(0, 300)}`)
+}
+
 /** NVENC 全 GPU 流水线不可用（缺 CUDA / scale_cuda 等）时的特征 */
 const GPU_PIPELINE_ERROR_PATTERN =
   /hwaccel|cuda|cuInit|No capable devices|Unknown hwaccel|scale_cuda|No such filter|not available|not support/i
@@ -278,6 +348,7 @@ async function runSinglePass(
     return false
   }
   if (result.ok) {
+    await verifyCompressedOutput(codecOpts.output)
     return true
   }
   disposePath(codecOpts.output)
@@ -329,6 +400,7 @@ async function runTwoPass(opts: CompressOptions): Promise<boolean> {
       disposePath(opts.output)
       throw new Error(`FFmpeg 2-pass (pass 2) 失败:\n${extractErrorSummary(pass2Result.stderrText)}`)
     }
+    await verifyCompressedOutput(opts.output)
     return true
   } finally {
     cleanupPassLogs()

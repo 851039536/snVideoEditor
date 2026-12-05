@@ -122,6 +122,7 @@ wrapOperation<Pick<BatchCryptoOptions, 'files' | 'password'>>(
 ```
 
 - 租期到期会先 `abortActiveOperation()`（kill ffmpeg / 中止加密）再强制解锁，**不会保留半成品**：`runSinglePass` / `runTwoPass` 在取消或失败时会 `disposePath(output)`，因为 ffmpeg 被中止时不会写 moov，落盘文件必然无法播放（Windows 报 0xc00d36c4）
+- 压缩成功后必须回读校验产物（`verifyCompressedOutput`：ffprobe 能解析出视频流且时长 > 0，再用 `-sseof -2 -c copy` 解复制尾部确认数据完整——faststart 的 mp4 被截断时容器头仍可读，只查 ffprobe 会漏判），不合格则删除并判失败——禁止只凭 ffmpeg 退出码报告成功
 - 不带进度回调的操作必须显式给足租期；带进度的长任务（压缩/转码）传 5min 量级即可，靠心跳续租
 
 - `onProgress` 由包装器注入（业务函数收敛 `opts: TOpts & { onProgress }`），调用方不再写 `{ ...opts, onProgress }`
