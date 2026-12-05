@@ -1,26 +1,31 @@
-// 隐藏窗口抓取网页 m3u8：拦截网络请求、收集 Cookie，并在反爬验证页/超时时自动重试
-import { BrowserWindow } from 'electron'
+// 不可见窗口抓取网页 m3u8：拦截网络请求、收集 Cookie，并在反爬验证页/超时时自动重试
+import { BrowserWindow, screen } from 'electron'
 import { DEFAULT_UA, type PageFetchResult } from './download-shared'
 import { createLogger } from './logger'
 
 const logger = createLogger('page-fetcher')
 
-/** 单次尝试的整体超时（含加载与等待期） */
-const ATTEMPT_TIMEOUT_MS = 20000
+/** 单次尝试的整体超时（含加载与等待期），必须大于 CHALLENGE_TIMEOUT_MS */
+const ATTEMPT_TIMEOUT_MS = 35000
 /** 页面加载完成后等待延迟脚本触发 m3u8 的时间 */
 const SETTLE_MS = 4000
 /** 已抓到地址后再多等一会儿，避免漏掉同批请求 */
 const EXTRA_WAIT_MS = 1000
-/** 停留反爬验证页超过该时长则提前结束本次尝试，交给下一次重试（换窗口常能通过） */
-const CHALLENGE_TIMEOUT_MS = 12000
-/** 最大尝试次数（每次使用全新隐藏窗口，共享默认 session 的 Cookie 与站点存储） */
+/** 反爬验证页最多等待时长：验证脚本需要在页面上跑完并拿到通行 Cookie，留足时间 */
+const CHALLENGE_TIMEOUT_MS = 28000
+/** 最大尝试次数（每次使用全新窗口，共享同一持久化会话，通行 Cookie 会累积） */
 const MAX_ATTEMPTS = 3
 /** 第 n 次重试前的等待基数（毫秒），按次数线性递增 */
 const RETRY_DELAY_MS = 1500
+/**
+ * 解析专用持久化会话分区：反爬通行 Cookie（如 cf_clearance）在窗口间与重启后都保留，
+ * 第一次验证通过后，后续解析同一站点通常能直接进入播放器页面。
+ */
+const FETCH_PARTITION = 'persist:page-fetch'
 
 /** 反爬中间页标题特征（中英文常见提示） */
 const CHALLENGE_TITLE_RE =
-  /请稍候|稍候|just a moment|checking your browser|attention required|verify you are human|安全验证|人机验证|正在验证/i
+  /请稍候|稍候|just a moment|checking your browser|attention required|verify you are human|安全验证|人机验证|正在验证|访问验证|checking if the site connection is secure|ddos protection/i
 
 /** 主框架加载错误中不值得重试的码：域名解析失败、网络断开 */
 const NON_RETRYABLE_LOAD_ERRORS = new Set([-105, -106])
@@ -50,10 +55,25 @@ function delay(ms: number): Promise<void> {
 }
 
 /**
+ * 计算抓取窗口的位置与尺寸：放在主显示器工作区内。
+ * 窗口必须真的显示出来（否则页面 visibilityState 为 hidden，反爬脚本永远不执行），
+ * 用户看不到它靠的是全透明 + 鼠标穿透 + 不抢焦点，所以位置本身不影响体验。
+ */
+function onScreenBounds(): { x: number; y: number; width: number; height: number } {
+  const { workArea } = screen.getPrimaryDisplay()
+  return {
+    x: workArea.x + 40,
+    y: workArea.y + 40,
+    width: Math.min(1024, workArea.width),
+    height: Math.min(720, workArea.height)
+  }
+}
+
+/**
  * 抓取网页中的 m3u8 地址，失败自动重试。
  *
- * 每次尝试新建隐藏窗口，但复用默认 session：第一次通过反爬验证后，
- * Cookie / localStorage 会保留，后续尝试通常能直接进入播放器页面。
+ * 每次尝试新建一个不可见的窗口，但共用一个持久化会话（FETCH_PARTITION）：
+ * 一次通过反爬验证后，通行 Cookie 会留给后续尝试与后续解析复用。
  */
 export async function fetchPageM3u8ViaBrowser(pageUrl: string): Promise<PageFetchResult> {
   try {
@@ -90,8 +110,8 @@ export async function fetchPageM3u8ViaBrowser(pageUrl: string): Promise<PageFetc
 }
 
 /**
- * 单次抓取：用隐藏的 Electron BrowserWindow 加载网页并拦截其中的 m3u8 请求。
- * 走真实 Chromium 引擎，可绕过多数 Cloudflare 反爬检测。
+ * 单次抓取：用不可见（全透明、置顶、鼠标穿透）的 Electron BrowserWindow 加载网页并拦截其中的 m3u8 请求。
+ * 走真实 Chromium 引擎且页面保持可见状态，可绕过多数反爬检测。
  */
 function fetchPageOnce(pageUrl: string): Promise<PageFetchResult> {
   return new Promise((resolve, reject) => {
@@ -99,24 +119,47 @@ function fetchPageOnce(pageUrl: string): Promise<PageFetchResult> {
     const timers = new Set<ReturnType<typeof setTimeout>>()
     let resolved = false
 
+    const bounds = onScreenBounds()
     const win = new BrowserWindow({
       show: false,
-      width: 800,
-      height: 600,
+      ...bounds,
+      // 置顶 + 全透明：不会被用户的其他窗口遮挡（遮挡会让页面变成 hidden），视觉上又不可见
+      alwaysOnTop: true,
+      opacity: 0,
       webPreferences: {
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
         // 允许加载外部资源（图片、脚本）
         images: true,
-        javascript: true
+        javascript: true,
+        // 窗口不在前景时也不节流定时器/动画，否则验证脚本与播放器停在原地
+        backgroundThrottling: false,
+        // 专用持久化会话：验证通行 Cookie 跨窗口、跨启动复用
+        partition: FETCH_PARTITION
       }
     })
 
     // 不在任务栏显示
     win.setSkipTaskbar(true)
+    // 播放页可能带声音，静音避免干扰用户
+    win.webContents.setAudioMuted(true)
+    // 拦截弹窗广告，避免验证过程中被新窗口打断
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
 
     const browserSession = win.webContents.session
+
+    // UA 必须会话级统一：loadURL 的 userAgent 只作用于主文档，
+    // 子框架与子资源会退回会话默认 UA，两套 UA 并存会被反爬直接判定为机器人
+    browserSession.setUserAgent(DEFAULT_UA, 'zh-CN,zh;q=0.9,en;q=0.8')
+
+    // 真正 show 出来（构造时已设为全透明，showInactive 不抢焦点）：页面 visibilityState 变成 visible，
+    // Cloudflare 等验证脚本才会开始执行；再让鼠标穿透，用户既看不见窗口也不会被它挡住点击。
+    // Linux 不支持鼠标穿透，透明窗口会盖住屏幕左上角并吞掉点击，因此那里保持窗口隐藏。
+    if (process.platform !== 'linux') {
+      win.showInactive()
+      win.setIgnoreMouseEvents(true, { forward: true })
+    }
 
     const collectUrl = (url: string): void => {
       if (!m3u8Urls.includes(url)) {
@@ -182,7 +225,14 @@ function fetchPageOnce(pageUrl: string): Promise<PageFetchResult> {
       }
     }
 
-    const getTitle = (): string => win.webContents?.getTitle?.() || '未知标题'
+    const getTitle = (): string => {
+      try {
+        return win.webContents?.getTitle?.() || '未知标题'
+      } catch {
+        // 窗口已销毁时的兜底
+        return '未知标题'
+      }
+    }
 
     /** 成功出口 */
     const succeed = async (): Promise<void> => {
@@ -214,9 +264,12 @@ function fetchPageOnce(pageUrl: string): Promise<PageFetchResult> {
       '1. 在浏览器中打开页面，按 F12 → Network → 筛选 m3u8 → 复制地址\n' +
       '2. 尝试使用移动端 User-Agent 或将链接粘贴到第三方下载工具'
 
-    /** 反爬验证页提示 */
+    /** 反爬验证页提示：说明验证脚本为何没通过，并给出下一步 */
     const challengeMessage = (title: string): string =>
-      `页面停留在反爬验证页（"${title}"），未能提取到 m3u8 地址。`
+      `页面停留在反爬验证页（"${title}"），未能提取到 m3u8 地址。\n` +
+      '该站点的验证脚本未能在等待时间内通过，建议：\n' +
+      '1. 再点一次「解析」：验证状态已缓存在解析专用会话中，后续尝试通常能直接进入播放页\n' +
+      '2. 在浏览器中打开该页面，按 F12 → Network → 筛选 m3u8 → 复制地址粘贴到输入框'
 
     // ─── 本次尝试的总超时 ───
     later(ATTEMPT_TIMEOUT_MS, () => {
@@ -291,8 +344,8 @@ function fetchPageOnce(pageUrl: string): Promise<PageFetchResult> {
 
     // ─── Start loading ───
 
+    // UA 已由会话统一设置（覆盖子框架与子资源），此处只补充来源页 Referer
     win.loadURL(pageUrl, {
-      userAgent: DEFAULT_UA,
       httpReferrer: new URL(pageUrl).origin + '/'
     }).catch((err: Error) => {
       fail(`无法加载页面: ${err.message}`, true)
