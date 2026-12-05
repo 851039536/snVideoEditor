@@ -1,5 +1,5 @@
 // 文件对话框与目录扫描：选择器、扫描、文件信息与路径生成
-import { dialog, BrowserWindow } from 'electron'
+import { dialog, BrowserWindow, type OpenDialogOptions } from 'electron'
 import * as fs from 'fs'
 import * as path from 'path'
 import { formatSize } from '@shared/format'
@@ -15,155 +15,112 @@ export interface FileFilter {
   extensions: string[]
 }
 
-const VIDEO_FILTERS: FileFilter[] = [
-  {
-    name: '视频文件',
-    extensions: [...VIDEO_EXTENSIONS]
-  },
-  {
-    name: '所有文件',
-    extensions: ['*']
-  }
-]
+/** 构建对话框过滤器：首项为指定类型，末项统一补「所有文件」 */
+function buildFilters(name: string, exts: readonly string[]): FileFilter[] {
+  return [
+    {
+      name,
+      extensions: [...exts]
+    },
+    {
+      name: '所有文件',
+      extensions: ['*']
+    }
+  ]
+}
 
-const PLAYER_FILTERS: FileFilter[] = [
-  {
-    name: '视频文件（含加密）',
-    extensions: [...VIDEO_EXTENSIONS, ENCRYPTED_EXTENSION]
-  },
-  {
-    name: '所有文件',
-    extensions: ['*']
-  }
-]
+const VIDEO_FILTERS = buildFilters('视频文件', VIDEO_EXTENSIONS)
+const PLAYER_FILTERS = buildFilters('视频文件（含加密）', [...VIDEO_EXTENSIONS, ENCRYPTED_EXTENSION])
+const TEXT_FILTERS = buildFilters('文本文件', TEXT_EXTENSIONS)
+const AUDIO_FILTERS = buildFilters('音频文件', AUDIO_EXTENSIONS)
 
-const TEXT_FILTERS: FileFilter[] = [
-  {
-    name: '文本文件',
-    extensions: [...TEXT_EXTENSIONS]
-  },
-  {
-    name: '所有文件',
-    extensions: ['*']
+/**
+ * 选择器公共骨架：取焦点窗口 → 无窗口按「取消」处理 → 取消统一归一化为 null。
+ * 各导出函数只保留自己的对话框标题与过滤器。
+ */
+async function pickPaths(options: {
+  title: string
+  filters?: FileFilter[]
+  properties: OpenDialogOptions['properties']
+}): Promise<string[] | null> {
+  const window = BrowserWindow.getFocusedWindow()
+  if (!window) {
+    return null
   }
-]
 
-const AUDIO_FILTERS: FileFilter[] = [
-  {
-    name: '音频文件',
-    extensions: [...AUDIO_EXTENSIONS]
-  },
-  {
-    name: '所有文件',
-    extensions: ['*']
-  }
-]
+  const result = await dialog.showOpenDialog(window, options)
+  return result.canceled ? null : result.filePaths
+}
 
 /**
  * 打开原生对话框选择视频文件（可多选）
  */
 export async function selectVideoFiles(): Promise<string[]> {
-  const window = BrowserWindow.getFocusedWindow()
-  if (!window) {
-    return []
-  }
-
-  const result = await dialog.showOpenDialog(window, {
+  const paths = await pickPaths({
     title: '选择视频文件',
     filters: VIDEO_FILTERS,
     properties: ['openFile', 'multiSelections']
   })
-
-  return result.canceled ? [] : result.filePaths
+  return paths ?? []
 }
 
 /**
  * 打开原生对话框选择单个视频文件
  */
 export async function selectSingleVideoFile(): Promise<string | null> {
-  const window = BrowserWindow.getFocusedWindow()
-  if (!window) {
-    return null
-  }
-
-  const result = await dialog.showOpenDialog(window, {
+  const paths = await pickPaths({
     title: '选择视频文件',
     filters: VIDEO_FILTERS,
     properties: ['openFile']
   })
-
-  return result.canceled ? null : result.filePaths[0]
+  return paths?.[0] ?? null
 }
 
 /**
  * 打开原生对话框选择视频或加密文件（播放器用，可多选）
  */
 export async function selectPlayerFiles(): Promise<string[]> {
-  const window = BrowserWindow.getFocusedWindow()
-  if (!window) {
-    return []
-  }
-
-  const result = await dialog.showOpenDialog(window, {
+  const paths = await pickPaths({
     title: '选择视频文件',
     filters: PLAYER_FILTERS,
     properties: ['openFile', 'multiSelections']
   })
-
-  return result.canceled ? [] : result.filePaths
+  return paths ?? []
 }
 
 /**
  * 打开原生对话框选择音频文件（可多选）
  */
 export async function selectAudioFiles(): Promise<string[]> {
-  const window = BrowserWindow.getFocusedWindow()
-  if (!window) {
-    return []
-  }
-
-  const result = await dialog.showOpenDialog(window, {
+  const paths = await pickPaths({
     title: '选择音频文件',
     filters: AUDIO_FILTERS,
     properties: ['openFile', 'multiSelections']
   })
-
-  return result.canceled ? [] : result.filePaths
+  return paths ?? []
 }
 
 /**
  * 打开原生对话框选择文本文件（TTS 批量用，可多选）
  */
 export async function selectTextFiles(): Promise<string[]> {
-  const window = BrowserWindow.getFocusedWindow()
-  if (!window) {
-    return []
-  }
-
-  const result = await dialog.showOpenDialog(window, {
+  const paths = await pickPaths({
     title: '选择文本文件',
     filters: TEXT_FILTERS,
     properties: ['openFile', 'multiSelections']
   })
-
-  return result.canceled ? [] : result.filePaths
+  return paths ?? []
 }
 
 /**
  * 打开原生对话框选择目录
  */
 export async function selectDirectory(): Promise<string | null> {
-  const window = BrowserWindow.getFocusedWindow()
-  if (!window) {
-    return null
-  }
-
-  const result = await dialog.showOpenDialog(window, {
+  const paths = await pickPaths({
     title: '选择目录',
     properties: ['openDirectory']
   })
-
-  return result.canceled ? null : result.filePaths[0]
+  return paths?.[0] ?? null
 }
 
 /**
@@ -240,21 +197,21 @@ function scanFiles(dirPath: string, exts: Set<string>): string[] {
  * 递归扫描目录中的视频文件
  */
 export function scanVideoFiles(dirPath: string): string[] {
-  return scanFiles(dirPath, new Set(VIDEO_FILTERS[0].extensions))
+  return scanFiles(dirPath, new Set(VIDEO_EXTENSIONS))
 }
 
 /**
  * 递归扫描目录中的视频与加密文件（播放器用）
  */
 export function scanPlayerFiles(dirPath: string): string[] {
-  return scanFiles(dirPath, new Set(PLAYER_FILTERS[0].extensions))
+  return scanFiles(dirPath, new Set([...VIDEO_EXTENSIONS, ENCRYPTED_EXTENSION]))
 }
 
 /**
  * 递归扫描目录中的文本文件（.txt / .md，TTS 用）
  */
 export function scanTextFiles(dirPath: string): string[] {
-  return scanFiles(dirPath, new Set(TEXT_FILTERS[0].extensions))
+  return scanFiles(dirPath, new Set(TEXT_EXTENSIONS))
 }
 
 /**

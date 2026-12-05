@@ -2,6 +2,7 @@
 
 > **审查范围**：`src/main/**`（22 文件，5872 行）、`src/preload/**`（2 文件，832 行）、`src/shared/**`（5 文件，200 行），合计约 6900 行
 > **审查日期**：2026-11-28
+> **状态**：已归档（2026-12-05）——45 项中 39 项落地，剩余 6 项（R2-10 / R2-15 / R2-17 / R3-02 / R3-09 cookie 部分 / R3-10）按风险与授权要求有意保留，见文末「第十六批 · 清单终态」
 > **审查方式**：只读静态审查，未修改任何代码，未执行构建
 > **不在范围**：`src/renderer/**`（仅在与主进程契约冲突处引用）、`node_modules`、构建产物
 > **规范基准**：仓库根 `AGENTS.md`（代码质量规则 / 文件组织 / IPC 架构 / 加密契约）
@@ -1362,3 +1363,71 @@ R2 结构项：**R2-05**（二进制解析合一，四种启动环境）、**R2-
 ### 6. 下一批
 
 剩余 R2 项按风险：**R2-05**（ffmpeg/ffprobe 解析合一，需四种启动环境各验一次）、**R2-04**（六个文件选择器，文案逐字核对）；高风险三件套 **R2-15**（NVENC 策略表）、**R2-17**（下载并发拆分）、**R2-10**（取消机制合一）各占一批。规范侧只剩 **R3-02**（分号统一，需 Prettier）、**R3-07**（IPC 分组注释，通道改名不做）、**R3-09**（`webSecurity` 与 cookie 过滤）、**R3-10**（存量文件拆分授权）、**R3-12**（细节风格）——这五项均属"收益低或需显式授权"，可按需跳过。
+
+---
+
+## 第十六批（2026-12-05）：R2-04 + R2-05 + R3-09（注释）+ 清单收尾归档
+
+**范围**：收敛六个文件选择器与两条二进制解析链，给 `webSecurity: false` 补上决策依据注释；随后逐项核对剩余条目并归档本清单。
+
+### 1. 改了什么
+
+| 清单 ID | 文件 | 变更摘要 | 行数 |
+| --- | --- | --- | :--: |
+| R2-04 | `file.ts` | 新增 `buildFilters(name, exts)`（统一补「所有文件」尾项）与 `pickPaths({ title, filters, properties })`；六个选择器各自只剩「标题 + 过滤器 + 属性」 | 289 → 246 |
+| R2-04 | `file.ts` | `scanVideoFiles` / `scanPlayerFiles` / `scanTextFiles` 不再取 `*_FILTERS[0].extensions`，直接引用 `@shared/mediaExt` 白名单 | — |
+| R2-05 | `ffmpeg-shared.ts` | 两份 ~40 行解析链合并为 `resolveBinary(spec)`；`BinarySpec` 用 `loadPkgPath()` 承载两个包的不同导出形状（`ffmpeg-static` 是字符串、`ffprobe-static` 是 `{ path }`），静态 `require` 仍在各自闭包内 | 292 → 298 |
+| R2-05 | `ffmpeg-shared.ts` | 环境变量分支由 `existsSync` 升级为 `canExecute`，与后续三级候选的校验强度一致 | — |
+| R3-09 | `main/index.ts` | `webSecurity: false` 补 3 行注释：渲染端全部预览走 `file:///`，开发模式源为 `http://localhost`，同源策略会拦；并注明改回 `true` 的前置条件是改用自定义 protocol | — |
+
+### 2. 为什么
+
+1. **R2-04 的六份骨架不只是重复**：`scanVideoFiles` 依赖 `VIDEO_FILTERS[0]` 这个隐式约定——一旦有人给某个过滤器插一项（或调整顺序），扫描范围会静默变化；改成直接引用 `VIDEO_EXTENSIONS` / `TEXT_EXTENSIONS` 后，"对话框能选什么"与"目录能扫到什么"由同一份白名单决定。
+2. **R2-05 是启动关键路径**：两段解析除 5 个字符串常量外逐行相同，将来加第三个二进制必然再复制一份。合并后候选顺序（环境变量 → npm 包 → 上级 `node_modules` → PATH）只存在一处。
+3. **环境变量分支此前是"信任但不验证"**：`FFMPEG_PATH` 只要存在就返回，指向一个被截断或不可执行的文件时，错误会延后到第一次转码才以 ffmpeg 的报错形式出现。现在与其它候选一样过 `canExecute`，失败即回退。
+4. **`webSecurity: false` 此前没有任何理由记录**：这是全仓唯一关闭同源策略的地方，没人敢动也不敢留。注释把「为什么关 / 关了什么 / 改回去要先做什么」写在配置点旁边。
+
+### 3. 验证（stub 驱动 + 真实二进制，打包产物实跑）
+
+| 检查项 | 结果 |
+| --- | --- |
+| `npm run typecheck`（web + node） | ✅ 0 error |
+| `--noUnusedLocals --noUnusedParameters` | ✅ 0 error |
+| esbuild 全量 bundle `src/main/index.ts` | ✅ 成功（129KB） |
+| **六个选择器逐项比对**（stub 捕获 `showOpenDialog` 参数） | ✅ 标题 / 过滤器顺序 / 扩展名 / `properties` / 返回值与改动前逐字一致，`selectDirectory` 仍不带 `filters` |
+| 默认解析 | ✅ `ffmpeg-static\ffmpeg.exe`、`ffprobe-static\bin\win32\x64\ffprobe.exe` |
+| `FFMPEG_PATH` / `FFPROBE_PATH` 指向不存在路径 | ✅ 回退到 npm 包（改动前会直接返回坏路径） |
+| `FFMPEG_PATH` 指向不可执行的 `package.json` | ✅ 回退到 npm 包（**行为修正**，见偏差 1） |
+| `FFPROBE_PATH` 指向真实可执行 | ✅ 原样采用环境变量值 |
+
+### 4. 偏差（4 处）
+
+1. **R2-05 的环境变量分支是行为变更，不是纯重构**：清单原文建议「顺带把 env 分支也过一遍 `canExecute`」。副作用是"`FFMPEG_PATH` 指向网络盘/被杀软隔离的二进制"从「延后报错」变成「静默回退到内置 ffmpeg」。后者对用户更友好，但如果你依赖环境变量强制指定版本，需确认回退不是你要的结果。
+2. **`pickPaths` 用 `?? []` / `?? null` 归一化**：原实现每个函数各写一次 `canceled ? [] : filePaths`，现在由骨架返回 `null` 表示取消/无窗口，各导出函数决定兜底值，`selectSingleVideoFile` 与 `selectDirectory` 仍返回 `null`。
+3. **R3-09 只做了注释，cookie 过滤未做**：`extractCookies()` 目前返回整个 session 的 cookie。按目标域名过滤会直接影响下载成功率——m3u8 与分片常位于与网页不同的 CDN 域名，过滤后可能丢鉴权 cookie。这属于「需要真实站点回归才能落」的改动，故保留现状并在代码注释与本文记录风险。
+4. **R3-12 经核对已达标，未做改动**：全仓已无 `catch (_e)`、无 `function () {}` 声明式回调，空 catch 注释统一为 `/* ignore */`；`if` 均已带花括号。剩余的「单行 `if { return }`」属合法风格，机械展开只会制造 diff 噪音，故不动。
+
+### 5. 本轮结束后仍未落地的项（有意保留）
+
+| 项 | 原因 |
+| --- | --- |
+| R2-15 压缩三级回退策略表化 | 设备相关：无 NVIDIA 卡的机器只能验证回退分支，策略表化会同时改 full-gpu 分支的判定顺序 |
+| R2-17 `downloadViaChromium` 拆分 | 并发 worker + 断点续传是"看起来对但偶发卡住"的高危区，需要真实站点、kill 进程续传等回归手段 |
+| R2-10 取消机制四套合一 | 触及全部操作类型的取消/清理/锁释放路径，须逐个操作类型单独迁移 + 回归 |
+| R3-02 分号统一 | 需安装 Prettier（要联网写 lockfile），且会产生覆盖 `git blame` 的全文件 diff，须单独提交并在 `.git-blame-ignore-revs` 登记 |
+| R3-09 cookie 按域过滤 | 见偏差 3，需真实站点验证 |
+| R3-10 存量文件拆分 | `download-queue.ts`（531）仍超 500 硬阈值，但 AGENTS 明文禁止「主动发起纯重构」，需显式授权或挂到真实功能变更上 |
+
+### 6. 清单终态
+
+| 轮次 | 项数 | 已落地 | 有意保留 |
+| --- | :--: | :--: | :--: |
+| R1 清理冗余 | 14 | 14 | 0 |
+| R2 结构优化 | 18 | 15（R2-01/02/03/04/05/06/07/08/09/11/12/13/14/16/18） | 3（R2-10 / R2-15 / R2-17） |
+| R3 规范对齐 | 13 | 10（R3-01/03/04/05/06/07/08/11/12/13） | 3（R3-02 / R3-09 的 cookie 部分 / R3-10） |
+| **合计** | **45** | **39** | **6** |
+
+> R2-03 由第四批（`split` / `merge` 迁入 `runFfmpeg` + concat 列表改 `try/finally`）覆盖，此前未单独标注。
+> R3-04 按 AGENTS「禁止专门发起批量补注释」的要求，随各批触碰文件时顺带补齐，未单独立批。
+> 本清单自此归档到 `docs/archive/`，后续新改动按 `docs/main-process-contracts.md` 的约定执行，不必续写本文件。
+

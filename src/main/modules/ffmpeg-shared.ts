@@ -42,35 +42,55 @@ function canExecute(binaryPath: string): boolean {
   }
 }
 
+/** 二进制解析规格：除 4 个字符串常量外，各候选的取值方式由 loadPkgPath 提供 */
+interface BinarySpec {
+  /** 环境变量名，如 FFMPEG_PATH */
+  envVar: string
+  /** npm 包名，用于向上级目录搜 node_modules */
+  pkgName: string
+  /** 可执行文件名（不含扩展名），如 ffmpeg */
+  exeName: string
+  /** 从 npm 包导出值取二进制路径（两个包导出形状不同），失败返回 null */
+  loadPkgPath: () => string | null
+  /** 全部候选失败时的中文错误信息 */
+  missingMessage: string
+}
+
 /**
- * 按多级 fallback 解析 ffmpeg 路径（环境变量 → npm 包 → 上级 node_modules → 系统 PATH）。
+ * 按多级 fallback 解析二进制路径：
+ * 环境变量 → npm 包 → 上级 node_modules → 系统 PATH。
+ * 所有候选都经过 canExecute 校验（企业 Windows 上杀软可能阻止二进制运行）。
  */
-function resolveFfmpegPath(): string {
-  if (process.env.FFMPEG_PATH && fs.existsSync(process.env.FFMPEG_PATH)) {
-    return process.env.FFMPEG_PATH
+function resolveBinary(spec: BinarySpec): string {
+  const fromEnv = process.env[spec.envVar]
+  if (fromEnv && canExecute(fromEnv)) {
+    return fromEnv
   }
+
   try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const p = require('ffmpeg-static')
-    const pUnpacked = unpackAsarPath(p)
-    if (p && typeof p === 'string' && canExecute(pUnpacked)) {
-      return pUnpacked
+    const fromPkg = spec.loadPkgPath()
+    if (fromPkg) {
+      const unpacked = unpackAsarPath(fromPkg)
+      if (canExecute(unpacked)) {
+        return unpacked
+      }
     }
   } catch {
-    // 该候选不可用，继续下一级
+    // 该包不可用，继续下一级
   }
-  const exeName = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
+
+  const exe = process.platform === 'win32' ? `${spec.exeName}.exe` : spec.exeName
   const searchDirs = [__dirname, path.join(__dirname, '..'), path.join(__dirname, '..', '..'), process.cwd()]
   for (const dir of searchDirs) {
-    const candidate = path.join(dir, 'node_modules', 'ffmpeg-static', exeName)
-    const candidateUnpacked = unpackAsarPath(candidate)
-    if (fs.existsSync(candidateUnpacked) && canExecute(candidateUnpacked)) {
-      return candidateUnpacked
+    const candidate = unpackAsarPath(path.join(dir, 'node_modules', spec.pkgName, exe))
+    if (fs.existsSync(candidate) && canExecute(candidate)) {
+      return candidate
     }
   }
+
   try {
     const result = execSync(
-      process.platform === 'win32' ? 'where ffmpeg 2>nul' : 'which ffmpeg 2>/dev/null',
+      process.platform === 'win32' ? `where ${spec.exeName} 2>nul` : `which ${spec.exeName} 2>/dev/null`,
       { encoding: 'utf-8', timeout: 5000 }
     )
     const sysPath = result.trim().split('\n')[0]?.trim()
@@ -80,52 +100,38 @@ function resolveFfmpegPath(): string {
   } catch {
     // 系统 PATH 中也没找到
   }
-  throw new Error(
-    `找不到可用的 FFmpeg。请安装 FFmpeg 并将其添加到 PATH，或设置 FFMPEG_PATH 环境变量。`
-  )
+
+  throw new Error(spec.missingMessage)
 }
 
-/**
- * 按多级 fallback 解析 ffprobe 路径（与 ffmpeg 同一套策略）。
- */
+/** 解析 ffmpeg 路径（ffmpeg-static 直接导出字符串路径） */
+function resolveFfmpegPath(): string {
+  return resolveBinary({
+    envVar: 'FFMPEG_PATH',
+    pkgName: 'ffmpeg-static',
+    exeName: 'ffmpeg',
+    loadPkgPath: (): string | null => {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const p = require('ffmpeg-static')
+      return typeof p === 'string' ? p : null
+    },
+    missingMessage: '找不到可用的 FFmpeg。请安装 FFmpeg 并将其添加到 PATH，或设置 FFMPEG_PATH 环境变量。'
+  })
+}
+
+/** 解析 ffprobe 路径（ffprobe-static 导出 { path } 对象） */
 function resolveFfprobePath(): string {
-  if (process.env.FFPROBE_PATH && fs.existsSync(process.env.FFPROBE_PATH)) {
-    return process.env.FFPROBE_PATH
-  }
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const p = require('ffprobe-static')
-    const pUnpacked = p?.path ? unpackAsarPath(p.path) : null
-    if (pUnpacked && canExecute(pUnpacked)) {
-      return pUnpacked
-    }
-  } catch {
-    // ignore
-  }
-  const exeName = process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe'
-  const searchDirs = [__dirname, path.join(__dirname, '..'), path.join(__dirname, '..', '..'), process.cwd()]
-  for (const dir of searchDirs) {
-    const candidate = path.join(dir, 'node_modules', 'ffprobe-static', exeName)
-    const candidateUnpacked = unpackAsarPath(candidate)
-    if (fs.existsSync(candidateUnpacked) && canExecute(candidateUnpacked)) {
-      return candidateUnpacked
-    }
-  }
-  try {
-    const result = execSync(
-      process.platform === 'win32' ? 'where ffprobe 2>nul' : 'which ffprobe 2>/dev/null',
-      { encoding: 'utf-8', timeout: 5000 }
-    )
-    const sysPath = result.trim().split('\n')[0]?.trim()
-    if (sysPath && canExecute(sysPath)) {
-      return sysPath
-    }
-  } catch {
-    // ignore
-  }
-  throw new Error(
-    `找不到可用的 ffprobe。请安装 FFmpeg 并将其添加到 PATH，或设置 FFPROBE_PATH 环境变量。`
-  )
+  return resolveBinary({
+    envVar: 'FFPROBE_PATH',
+    pkgName: 'ffprobe-static',
+    exeName: 'ffprobe',
+    loadPkgPath: (): string | null => {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const p = require('ffprobe-static')
+      return typeof p?.path === 'string' ? p.path : null
+    },
+    missingMessage: '找不到可用的 ffprobe。请安装 FFmpeg 并将其添加到 PATH，或设置 FFPROBE_PATH 环境变量。'
+  })
 }
 
 let _ffmpegPath: string | null = null

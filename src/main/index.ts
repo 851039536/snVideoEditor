@@ -44,6 +44,10 @@ function createWindow(): void {
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
+      // 渲染端所有预览都用 file:/// 加载本地媒体（播放器 / 缩略图 / GIF 裁剪 / 色彩预览），
+      // 开发模式下页面源是 http://localhost，同源策略会拦掉这类跨源读取。
+      // 关闭后仍保留 contextIsolation + sandbox + 禁 nodeIntegration，渲染端拿不到 Node 能力。
+      // 若要改回 true，需改用自定义 protocol 提供本地文件（见 R3-09 的评估结论）。
       webSecurity: false
     }
   });
