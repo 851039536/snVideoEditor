@@ -9,6 +9,7 @@ const props = defineProps<{
   params: CompressPreset;
   crfMax: number;
   crfActive: boolean;
+  targetSizeActive: boolean;
   showPreset: boolean;
   showNvencPreset: boolean;
   showTwoPass: boolean;
@@ -52,7 +53,7 @@ const crfTicks = computed<{ value: number; label: string }[]>(() => {
     </div>
 
     <!-- Bitrate -->
-    <div>
+    <div :class="{ 'opacity-40': targetSizeActive }">
       <InfoTooltip title="视频码率是什么？" widthClass="w-72">
         <template #label>
           <label class="text-sm text-text-secondary">视频码率限制</label>
@@ -86,6 +87,42 @@ const crfTicks = computed<{ value: number; label: string }[]>(() => {
         <option value="340k">340 Kbps</option>
         <option value="200k">200 Kbps</option>
       </select>
+    </div>
+
+    <!-- Target size (optional, overrides bitrate/CRF) -->
+    <div>
+      <InfoTooltip title="目标体积怎么算？" widthClass="w-80">
+        <template #label>
+          <label class="text-sm text-text-secondary">目标体积（可选）</label>
+        </template>
+        <template #content>
+          <p class="mb-2">
+            <strong class="text-text-primary">目标体积</strong>
+            是按「每个文件自己的时长」反算码率，用来把输出控制在指定大小：
+          </p>
+          <p class="text-text-muted">视频码率 ≈（目标 MB × 8192 ÷ 时长秒数）− 音频码率</p>
+          <p class="mt-2 text-text-muted">
+            启用后上方的<span class="text-accent-purple">固定码率</span>与
+            <span class="text-accent-blue">CRF</span> 都不再生效；单遍编码结果会有少量偏差，CPU 编码时开启
+            <span class="text-accent-blue">2-Pass</span> 更接近目标值。
+          </p>
+          <p class="mt-1 text-text-muted">留空即关闭，恢复原来的码率 / CRF 模式。</p>
+        </template>
+      </InfoTooltip>
+      <div class="flex items-center gap-2">
+        <input
+          v-model="params.targetSizeMB"
+          type="number"
+          min="1"
+          step="1"
+          placeholder="留空不启用"
+          class="input-base flex-1"
+        />
+        <span class="text-xs text-text-muted">MB</span>
+      </div>
+      <p v-if="targetSizeActive" class="text-xs text-accent-yellow mt-1">
+        已按目标体积换算码率，上方码率与 CRF 不生效
+      </p>
     </div>
 
     <!-- CRF Slider -->

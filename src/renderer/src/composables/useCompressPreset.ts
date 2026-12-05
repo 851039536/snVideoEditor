@@ -4,6 +4,7 @@ import type { ComputedRef } from 'vue'
 import { useSettingsStore } from '@/stores/settings'
 import type { CompressPreset } from '@/stores/settings'
 import { isGpuCodec, isVp9Codec } from '@/utils/codec'
+import { parseTargetSizeMB } from '@/utils/compress'
 import type { FileEntry, VideoMeta } from '@/types/file'
 
 /** 分辨率 → 推荐码率联动表 */
@@ -67,6 +68,7 @@ export function useCompressPreset(): {
   hasQsvEncoders: ComputedRef<boolean>
   crfMax: ComputedRef<number>
   crfActive: ComputedRef<boolean>
+  targetSizeActive: ComputedRef<boolean>
   showPreset: ComputedRef<boolean>
   showNvencPreset: ComputedRef<boolean>
   showTwoPass: ComputedRef<boolean>
@@ -100,11 +102,13 @@ export function useCompressPreset(): {
 
   // CRF range adapts per codec: H.264/H.265 use 0-51, VP9 uses 0-63
   const crfMax = computed((): number => (isVp9.value ? 63 : 51))
-  const crfActive = computed((): boolean => !params.bitrate)
+  // 目标体积模式优先级最高：填了有效 MB 就按体积换算，码率与 CRF 都被覆盖
+  const targetSizeActive = computed((): boolean => parseTargetSizeMB(params.targetSizeMB) > 0)
+  const crfActive = computed((): boolean => !params.bitrate && !targetSizeActive.value)
   const showPreset = computed((): boolean => !isGpuEncoder.value && !isVp9.value)
   const showNvencPreset = computed((): boolean => isGpuEncoder.value && params.codec.includes('nvenc'))
-  // 2-Pass 可用条件的唯一来源：固定码率 + CPU 编码
-  const showTwoPass = computed((): boolean => !isGpuEncoder.value && !!params.bitrate)
+  // 2-Pass 可用条件的唯一来源：有码率约束（固定码率或目标体积）+ CPU 编码
+  const showTwoPass = computed((): boolean => !isGpuEncoder.value && (!!params.bitrate || targetSizeActive.value))
 
   const availableEncoders = ref<string[]>([])
   const hasNvidiaEncoders = computed((): boolean => availableEncoders.value.some((e) => e.includes('nvenc')))
@@ -159,6 +163,12 @@ export function useCompressPreset(): {
       return '未知'
     }
 
+    // 目标体积模式：结果就是用户填的目标值（单遍 ABR 会有 ±2% 左右偏差）
+    if (targetSizeActive.value) {
+      const targetMB = parseTargetSizeMB(params.targetSizeMB)
+      return `≈ ${targetMB < 10 ? Math.round(targetMB * 10) / 10 : Math.round(targetMB)} MB`
+    }
+
     // 固定码率模式：体积 ≈ (视频码率 + 音频码率) × 时长 / 8
     if (params.bitrate && meta.duration > 0) {
       const videoKbps = parseBitrateKbps(params.bitrate)
@@ -195,6 +205,7 @@ export function useCompressPreset(): {
     hasQsvEncoders,
     crfMax,
     crfActive,
+    targetSizeActive,
     showPreset,
     showNvencPreset,
     showTwoPass,

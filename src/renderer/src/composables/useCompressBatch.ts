@@ -3,6 +3,7 @@ import { ref, computed } from 'vue'
 import type { Ref, ComputedRef } from 'vue'
 import { useProgressStore } from '@/stores/progress'
 import { getFileName } from '@/utils/format'
+import { parseTargetSizeMB, targetBitrateKbps } from '@/utils/compress'
 import type { FileEntry } from '@/types/file'
 import type { CompressPreset } from '@/stores/settings'
 import type { CompressResultItem, BatchFileStatus } from '@/views/Compress/types'
@@ -78,6 +79,15 @@ export function useCompressBatch(opts: {
     }
   }
 
+  /** 目标体积模式下按文件时长换算码率；未启用或时长未知时返回用户原本的码率 */
+  function resolveBitrate(entry: FileEntry): string {
+    if (parseTargetSizeMB(params.targetSizeMB) <= 0) {
+      return params.bitrate
+    }
+    const kbps = targetBitrateKbps(params.targetSizeMB, entry.meta?.duration ?? 0, params.audioBitrate)
+    return kbps > 0 ? `${kbps}k` : params.bitrate
+  }
+
   /** 开始前校验并建立本次运行的文件快照，校验失败返回 null */
   function prepareRun(): FileEntry[] | null {
     if (compressFiles.value.length === 0) {
@@ -88,6 +98,17 @@ export function useCompressBatch(opts: {
     if (unresolved.length > 0) {
       errorMsg.value = '请为所有文件选择输出目录'
       return null
+    }
+
+    // 目标体积要靠时长反算码率：缺时长就无法换算，直接拦下比默默走 CRF 更可预期
+    if (parseTargetSizeMB(params.targetSizeMB) > 0) {
+      const unknown = compressFiles.value.filter((f) => !f.meta || f.meta.duration <= 0)
+      if (unknown.length > 0) {
+        errorMsg.value = `目标体积模式需要视频时长，以下文件未能读取时长：${unknown
+          .map((f) => getFileName(f.path))
+          .join('、')}`
+        return null
+      }
     }
 
     // 整体重建状态表：清除过期条目 + 初始化全部为 pending（单次响应式更新）
@@ -120,7 +141,7 @@ export function useCompressBatch(opts: {
       output: f.outputPath,
       crf: params.crfValue,
       resolution: params.resolution,
-      bitrate: params.bitrate,
+      bitrate: resolveBitrate(f),
       codec: params.codec,
       audioBitrate: params.audioBitrate,
       preset: params.preset,

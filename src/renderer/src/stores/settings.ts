@@ -38,6 +38,8 @@ export interface CompressPreset {
   preset: string
   nvencPreset: string
   twoPass: boolean
+  /** 目标体积（MB，字符串便于输入框绑定）；留空表示按码率 / CRF 模式 */
+  targetSizeMB: string
 }
 
 const DEFAULT_COMPRESS_PRESET: CompressPreset = {
@@ -48,7 +50,8 @@ const DEFAULT_COMPRESS_PRESET: CompressPreset = {
   audioBitrate: '32k',
   preset: 'fast',
   nvencPreset: 'p4',
-  twoPass: false
+  twoPass: false,
+  targetSizeMB: ''
 }
 
 export interface GifSettings {
@@ -137,7 +140,9 @@ function normalizeCompressPreset(raw: Record<string, unknown>): CompressPreset {
     audioBitrate: nonEmptyString(merged.audioBitrate, DEFAULT_COMPRESS_PRESET.audioBitrate),
     preset: nonEmptyString(merged.preset, DEFAULT_COMPRESS_PRESET.preset),
     nvencPreset: nonEmptyString(merged.nvencPreset, DEFAULT_COMPRESS_PRESET.nvencPreset),
-    twoPass: typeof merged.twoPass === 'boolean' ? merged.twoPass : DEFAULT_COMPRESS_PRESET.twoPass
+    twoPass: typeof merged.twoPass === 'boolean' ? merged.twoPass : DEFAULT_COMPRESS_PRESET.twoPass,
+    // 旧版本预设没有该字段 → 归一化为空（保持原有码率/CRF 行为不变）
+    targetSizeMB: typeof merged.targetSizeMB === 'string' ? merged.targetSizeMB : DEFAULT_COMPRESS_PRESET.targetSizeMB
   }
 }
 

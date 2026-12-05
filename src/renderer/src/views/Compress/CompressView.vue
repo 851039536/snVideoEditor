@@ -39,6 +39,7 @@ const {
   hasQsvEncoders,
   crfMax,
   crfActive,
+  targetSizeActive,
   showPreset,
   showNvencPreset,
   showTwoPass,
@@ -242,6 +243,7 @@ onUnmounted(() => {
           :params="params"
           :crf-max="crfMax"
           :crf-active="crfActive"
+          :target-size-active="targetSizeActive"
           :show-preset="showPreset"
           :show-nvenc-preset="showNvencPreset"
           :show-two-pass="showTwoPass"

@@ -45,7 +45,7 @@
 3. **取消后不补 100% 进度终态**（runner 的完成事件只在成功时发）。
 4. **预览类操作不可取消**：它们不注册全局进程引用，也不看 `isCancelled`。要改需给它们独立 `AbortController`，不要退回全局锁。
 
-**新增可取消操作时改三处**：`abortActiveOperation` 的分支（若语义与 ffmpeg 不同）、`rpc/operation.ts` 的 lockType、模块内部的收尾（清理 + `cancelled` 标志）。
+**新增可取消操作时改三处**：`abortActiveOperation` 的分支（若语义与 ffmpeg 不同）、对应 `src/main/ipc/<域>.ts` 里 `wrapOperation` 的 `lockType`（取消就按它分发）、模块内部的收尾（清理 + `cancelled` 标志）。
 
 ---
 
