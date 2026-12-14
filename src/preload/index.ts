@@ -1,9 +1,11 @@
+// 预加载脚本：通过 contextBridge 暴露受控的 electronAPI
 import { contextBridge, ipcRenderer } from 'electron';
 
 // 共享类型统一从 ./types 取：此前 index.ts 与 index.d.ts 各存一份副本，已实际发生漂移
 import type {
   AudioMeta,
   BatchResult,
+  CompressBatchRequest,
   CompressBatchResult,
   ElectronAPI,
   FileInfo,
@@ -20,8 +22,10 @@ export type {
   AudioMeta,
   BatchFailure,
   BatchResult,
+  CompressBatchRequest,
   CompressBatchResult,
   CompressFallback,
+  CompressFileRequest,
   FileInfo,
   HistoryEntry,
   ProgressInfo,
@@ -104,33 +108,8 @@ const electronAPI: ElectronAPI = {
   // 音频元数据
   getAudioMeta: (filePath: string): Promise<AudioMeta> => ipcRenderer.invoke('audio:getMeta', filePath),
 
-  compressVideo: (opts: {
-    input: string;
-    output: string;
-    crf: number;
-    resolution: string;
-    bitrate: string;
-    codec: string;
-    audioBitrate?: string;
-    preset?: string;
-    nvencPreset?: string;
-    twoPass?: boolean;
-  }): Promise<boolean> => ipcRenderer.invoke('video:compress', opts),
-
-  batchCompress: (opts: {
-    files: {
-      input: string;
-      output: string;
-      crf: number;
-      resolution: string;
-      bitrate: string;
-      codec: string;
-      audioBitrate?: string;
-      preset?: string;
-      nvencPreset?: string;
-      twoPass?: boolean;
-    }[];
-  }): Promise<CompressBatchResult> => ipcRenderer.invoke('video:batchCompress', opts),
+  batchCompress: (opts: CompressBatchRequest): Promise<CompressBatchResult> =>
+    ipcRenderer.invoke('video:batchCompress', opts),
 
   // GIF 转换
   convertToGif: (opts: {

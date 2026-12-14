@@ -198,9 +198,6 @@ export function clearFfmpegProc(proc: ChildProcess): void {
 
 // ---- Shared utilities ----
 
-// 编解码器判断实现已收敛至 @shared/codec（双进程单一数据源），此处转出以兼容既有导入方
-export { isGpuCodec, isVp9Codec } from '@shared/codec'
-
 /**
  * stderr 尾部缓冲：长时间转码的 stderr 可达数十 MB，而错误信息与错误行提取都只需要尾部内容。
  * 只保留最近 maxChars 个字符，避免全量累积占用内存。
@@ -279,11 +276,16 @@ export function timeToSeconds(timeStr: string): number {
 
 // ---- 编码器能力探测 ----
 
+let encodersCache: Promise<string[]> | null = null
+
 /** 列出当前 ffmpeg 支持的编码器名（如 'libx264'、'h264_nvenc'）；探测失败返回空数组 */
 export function getAvailableEncoders(): Promise<string[]> {
-  return new Promise((resolve) => {
+  if (encodersCache) {
+    return encodersCache
+  }
+  const task = new Promise<string[]>((resolve) => {
     // 只读探测不注册取消句柄，避免覆盖运行中操作的进程引用
-    const proc = spawn(getFfmpegPath(), ['-encoders'])
+    const proc = spawn(getFfmpegPath(), ['-encoders'], { windowsHide: true })
     let stdout = ''
     proc.stdout.on('data', (d: Buffer) => { stdout += d.toString() })
     proc.on('close', () => {
@@ -295,4 +297,18 @@ export function getAvailableEncoders(): Promise<string[]> {
     })
     proc.on('error', () => { resolve([]) })
   })
+    .then((encoders) => {
+      // 空结果（ffmpeg 缺失/被杀软拦截）不缓存，允许下次重试
+      if (encoders.length === 0) {
+        encodersCache = null
+      }
+      return encoders
+    })
+    .catch((err: unknown) => {
+      // 解析 ffmpeg 路径等异常不缓存，交给调用方处理后可重试
+      encodersCache = null
+      throw err
+    })
+  encodersCache = task
+  return task
 }

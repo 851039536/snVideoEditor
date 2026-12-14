@@ -1,7 +1,6 @@
 // 编码类 IPC：压缩、GIF、色彩调整与格式转换
 
 import {
-  compressVideo,
   batchCompress,
   convertToGif,
   batchConvertToGif,
@@ -11,7 +10,6 @@ import {
   batchConvertFormat
 } from '../modules/ffmpeg';
 import type {
-  CompressOptions,
   BatchCompressOptions,
   GifOptions,
   BatchGifOptions,
@@ -30,13 +28,6 @@ const COMPRESS_LEASE_MS = 5 * 60 * 1000;
 
 /** 注册所有重编码类操作通道（共用全局操作锁） */
 export function registerEncodeHandlers(): void {
-  wrapOperation<
-    Pick<
-      CompressOptions,
-      'input' | 'output' | 'crf' | 'resolution' | 'bitrate' | 'codec' | 'audioBitrate' | 'preset' | 'nvencPreset' | 'twoPass'
-    >
-  >('video:compress', 'compress', 'compress', compressVideo, COMPRESS_LEASE_MS);
-
   wrapOperation<Pick<BatchCompressOptions, 'files'>>(
     'video:batchCompress',
     'compress',

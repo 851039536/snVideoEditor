@@ -20,14 +20,14 @@ import BasePageHeader from '@/components/BasePageHeader.vue';
 import VideoDetailModal from './VideoDetailModal.vue';
 import CompressParams from './CompressParams.vue';
 import { formatSize, getDirName, getFileName } from '@/utils/format';
+import { estimateOutputSize, formatSizeEstimate, sizeChangeText } from '@/utils/compress';
+import { COMPRESS_SUFFIX } from '@/config/compress';
 import { useFileList } from '@/composables/useFileList';
 import { useCompressPreset } from '@/composables/useCompressPreset';
 import { useCompressBatch, compressFiles } from '@/composables/useCompressBatch';
+import { useCommonPaths } from '@/composables/useCommonPaths';
 import type { FileEntry } from '@/types/file';
-import type { CompressResultItem } from './types';
-
-/** Output filename suffix for compressed videos. */
-const COMPRESS_SUFFIX = '_compressed.mp4';
+import type { CompressParamsUiState } from '@/types/compress';
 
 // 文件列表使用模块级持久 ref，切换页面再返回时压缩过程内容不丢失
 const { files, addFiles, removeFile, selectOutputDir, setOutputDir } = useFileList(COMPRESS_SUFFIX, compressFiles);
@@ -43,9 +43,20 @@ const {
   showPreset,
   showNvencPreset,
   showTwoPass,
-  loadAvailableEncoders,
-  estimateOutputSize
+  loadAvailableEncoders
 } = useCompressPreset();
+
+// 参数面板只读展示状态（收敛为单个 prop）
+const paramsUiState = computed<CompressParamsUiState>(() => ({
+  crfMax: crfMax.value,
+  crfActive: crfActive.value,
+  targetSizeActive: targetSizeActive.value,
+  showPreset: showPreset.value,
+  showNvencPreset: showNvencPreset.value,
+  showTwoPass: showTwoPass.value,
+  hasNvidiaEncoders: hasNvidiaEncoders.value,
+  hasQsvEncoders: hasQsvEncoders.value
+}));
 
 // Batch compression flow — file statuses, progress mapping, result summary
 const {
@@ -59,8 +70,6 @@ const {
   startCompress
 } = useCompressBatch({ removeFile, params });
 
-let isUnmounted = false;
-
 // 视频详情弹窗
 const detailEntry = ref<FileEntry | null>(null);
 
@@ -72,20 +81,13 @@ function closeDetail(): void {
   detailEntry.value = null;
 }
 
-/** 计算体积变化百分比文案：压缩为负显示 -N%，膨胀显示 +N%，体积未变显示 ±0% */
-function sizeChangeText(item: CompressResultItem): { text: string; grew: boolean } {
-  if (item.originalSize <= 0) {
-    return { text: '--', grew: false };
-  }
-  const pct = Math.round((1 - item.compressedSize / item.originalSize) * 100);
-  if (pct === 0) {
-    return { text: '±0%', grew: false };
-  }
-  if (pct > 0) {
-    return { text: `-${pct}%`, grew: false };
-  }
-  return { text: `+${Math.abs(pct)}%`, grew: true };
-}
+// 列表行预计算体积预估文案：仅在文件/参数变化时重算，避免模板每次渲染执行预估
+const fileRows = computed(() =>
+  files.value.map((entry) => ({
+    entry,
+    estimateText: entry.meta ? formatSizeEstimate(estimateOutputSize(entry.meta, params)) : '...'
+  }))
+);
 
 // 压缩结果展示行：预计算体积变化文案与颜色，避免模板内重复调用
 const compressResultRows = computed(() =>
@@ -93,8 +95,7 @@ const compressResultRows = computed(() =>
 );
 
 // Common paths for quick output selection
-const commonPaths = ref<{ desktop: string; downloads: string }>({ desktop: '', downloads: '' });
-const loadingPath = ref('');
+const { loadingPath, fetchCommonPaths, resolveQuickDir } = useCommonPaths();
 const sourceDir = computed(() => {
   if (files.value.length === 0) {
     return '';
@@ -106,42 +107,19 @@ const selectedOutputDir = computed(() => {
   return path ? getDirName(path) : '';
 });
 
-async function fetchCommonPaths(): Promise<void> {
-  try {
-    const paths = await window.electronAPI.getCommonPaths();
-    if (!isUnmounted) {
-      commonPaths.value = paths;
-    }
-  } catch {
-    // 静默失败，selectQuickDir 已有兜底提示
-  }
-}
-
 async function selectQuickDir(type: 'desktop' | 'downloads' | 'source'): Promise<void> {
-  let dir: string | null = null;
-
   if (type === 'source') {
-    dir = sourceDir.value;
-  } else {
-    loadingPath.value = type;
-    try {
-      if (!commonPaths.value[type]) {
-        await fetchCommonPaths();
-      }
-      dir = commonPaths.value[type];
-    } finally {
-      // 无论成功与否都复位 loading 态，避免异常时按钮卡死
-      loadingPath.value = '';
-    }
-  }
-
-  if (!dir) {
-    if (type !== 'source') {
-      errorMsg.value = '无法获取系统路径，请使用自定义目录';
+    if (sourceDir.value) {
+      setOutputDir(sourceDir.value);
     }
     return;
   }
-  setOutputDir(dir, COMPRESS_SUFFIX);
+  const dir = await resolveQuickDir(type);
+  if (!dir) {
+    errorMsg.value = '无法获取系统路径，请使用自定义目录';
+    return;
+  }
+  setOutputDir(dir);
 }
 
 onMounted(() => {
@@ -153,7 +131,6 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
-  isUnmounted = true;
   window.electronAPI?.removeProgressListener();
 });
 </script>
@@ -173,7 +150,7 @@ onUnmounted(() => {
         <FileDropZone @files-selected="addFiles" />
 
         <!-- File Table -->
-        <div v-if="files.length > 0" class="glass-card overflow-hidden">
+        <div v-if="fileRows.length > 0" class="glass-card overflow-hidden">
           <table class="w-full text-sm">
             <thead>
               <tr class="border-b border-bg-tertiary text-text-secondary text-xs">
@@ -185,29 +162,29 @@ onUnmounted(() => {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="(entry, idx) in files" :key="entry.path" class="border-b border-bg-tertiary/50">
+              <tr v-for="row in fileRows" :key="row.entry.path" class="border-b border-bg-tertiary/50">
                 <td class="p-3">
                   <div class="flex items-center gap-2">
                     <FileVideo :size="16" class="text-accent-purple flex-shrink-0" />
-                    <span class="truncate max-w-[200px]" :title="entry.path">
-                      {{ getFileName(entry.path) }}
+                    <span class="truncate max-w-[200px]" :title="row.entry.path">
+                      {{ getFileName(row.entry.path) }}
                     </span>
                   </div>
                 </td>
                 <td class="p-3 text-right text-text-secondary">
-                  {{ entry.meta ? formatSize(entry.meta.size) : '...' }}
+                  {{ row.entry.meta ? formatSize(row.entry.meta.size) : '...' }}
                 </td>
                 <td class="p-3 text-right text-accent-light font-mono">
-                  {{ entry.meta ? estimateOutputSize(entry) : '...' }}
+                  {{ row.estimateText }}
                 </td>
                 <td class="p-3 text-center">
-                  <span v-if="fileStatuses[entry.path] === 'processing'" title="处理中">
+                  <span v-if="fileStatuses[row.entry.path] === 'processing'" title="处理中">
                     <Loader2 :size="14" class="text-accent-blue animate-spin inline-block" />
                   </span>
-                  <span v-else-if="fileStatuses[entry.path] === 'completed'" title="已完成">
+                  <span v-else-if="fileStatuses[row.entry.path] === 'completed'" title="已完成">
                     <CheckCircle2 :size="14" class="text-success inline-block" />
                   </span>
-                  <span v-else-if="fileStatuses[entry.path] === 'failed'" title="失败">
+                  <span v-else-if="fileStatuses[row.entry.path] === 'failed'" title="失败">
                     <XCircle :size="14" class="text-danger inline-block" />
                   </span>
                   <span v-else class="text-text-muted text-xs">-</span>
@@ -215,14 +192,14 @@ onUnmounted(() => {
                 <td class="p-3 text-right">
                   <div class="flex items-center justify-end gap-0.5">
                     <button
-                      @click="openDetail(entry)"
+                      @click="openDetail(row.entry)"
                       class="p-1 rounded hover:bg-bg-tertiary transition-colors"
                       title="视频详情"
                     >
                       <Info :size="14" class="text-accent-blue" />
                     </button>
                     <button
-                      @click="handleRemoveFile(idx)"
+                      @click="handleRemoveFile(row.entry)"
                       class="p-1 rounded hover:bg-bg-tertiary transition-colors"
                       title="移除文件"
                     >
@@ -239,17 +216,7 @@ onUnmounted(() => {
       <!-- Right: Parameters -->
       <div class="space-y-3">
         <!-- Compression Parameters -->
-        <CompressParams
-          :params="params"
-          :crf-max="crfMax"
-          :crf-active="crfActive"
-          :target-size-active="targetSizeActive"
-          :show-preset="showPreset"
-          :show-nvenc-preset="showNvencPreset"
-          :show-two-pass="showTwoPass"
-          :has-nvidia-encoders="hasNvidiaEncoders"
-          :has-qsv-encoders="hasQsvEncoders"
-        />
+        <CompressParams :params="params" :state="paramsUiState" />
 
         <!-- Output -->
         <div class="glass-card">
@@ -290,7 +257,7 @@ onUnmounted(() => {
           </p>
 
           <div class="mt-3 pt-3 border-t border-bg-tertiary">
-            <button @click="selectOutputDir(COMPRESS_SUFFIX)" class="btn-secondary">
+            <button @click="selectOutputDir()" class="btn-secondary">
               <Folder :size="16" />
               自定义目录
             </button>
@@ -322,7 +289,7 @@ onUnmounted(() => {
           <div class="space-y-2">
             <div
               v-for="item in compressResultRows"
-              :key="`${item.fileName}-${item.originalSize}`"
+              :key="item.outputPath"
               class="flex items-center justify-between gap-2 py-1.5 border-b border-bg-tertiary/50 last:border-0"
             >
               <span class="text-sm text-text-primary truncate flex-1 min-w-0">{{ item.fileName }}</span>

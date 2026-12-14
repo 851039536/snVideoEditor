@@ -5,10 +5,14 @@ export function isGpuCodec(codec: string): boolean {
   return codec.includes('nvenc') || codec.includes('qsv')
 }
 
-/**
- * 判断编码器字符串是否为 VP9（libvpx-vp9）。
+/** 判断编码器字符串是否为 VP9（libvpx-vp9）。
  * VP9 的 preset 取值与 CRF 范围不同于 H.264/H.265。
  */
 export function isVp9Codec(codec: string): boolean {
   return codec.includes('vp9')
+}
+
+/** 判断编码器字符串是否为 H.265 / HEVC */
+export function isHevcCodec(codec: string): boolean {
+  return codec.includes('265') || codec.includes('hevc')
 }

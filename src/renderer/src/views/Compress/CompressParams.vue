@@ -2,38 +2,19 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import InfoTooltip from '@/components/InfoTooltip.vue';
+import { COMPRESS_RESOLUTION_OPTIONS } from '@/config/compress';
+import { crfTicks as buildCrfTicks } from '@/utils/compress';
 import type { CompressPreset } from '@/stores/settings';
+import type { CompressParamsUiState } from '@/types/compress';
 
 // params 为父组件共享的 reactive 对象，本组件直接双向修改属有意设计
 const props = defineProps<{
   params: CompressPreset;
-  crfMax: number;
-  crfActive: boolean;
-  targetSizeActive: boolean;
-  showPreset: boolean;
-  showNvencPreset: boolean;
-  showTwoPass: boolean;
-  hasNvidiaEncoders: boolean;
-  hasQsvEncoders: boolean;
+  state: CompressParamsUiState;
 }>();
 
-// CRF 刻度：H.264 系锚点语义，按当前 crfMax 等比映射（VP9 范围 0-63 时自动换算，避免误导）
-const crfTicks = computed<{ value: number; label: string }[]>(() => {
-  const anchors = [
-    { value: 0, label: '真无损' },
-    { value: 18, label: '视觉无损' },
-    { value: 23, label: '默认' },
-    { value: 28, label: '标清' },
-    { value: 51, label: '最差' }
-  ];
-  if (props.crfMax === 51) {
-    return anchors;
-  }
-  return anchors.map((tick) => ({
-    value: tick.value === 0 ? 0 : Math.round((tick.value / 51) * props.crfMax),
-    label: tick.label
-  }));
-});
+// CRF 刻度：锚点语义与映射规则统一在 utils/compress
+const crfTicks = computed(() => buildCrfTicks(props.state.crfMax));
 </script>
 
 <template>
@@ -44,16 +25,14 @@ const crfTicks = computed<{ value: number; label: string }[]>(() => {
     <div>
       <label class="text-sm text-text-secondary mb-2 block">输出分辨率</label>
       <select v-model="params.resolution" class="select-input w-full">
-        <option value="original">原始分辨率</option>
-        <option value="1920:1080">1080p (1920×1080)</option>
-        <option value="1280:720">720p (1280×720)</option>
-        <option value="854:480">480p (854×480)</option>
-        <option value="640:360">360p (640×360)</option>
+        <option v-for="option in COMPRESS_RESOLUTION_OPTIONS" :key="option.value" :value="option.value">
+          {{ option.label }}
+        </option>
       </select>
     </div>
 
     <!-- Bitrate -->
-    <div :class="{ 'opacity-40': targetSizeActive }">
+    <div :class="{ 'opacity-40': state.targetSizeActive }">
       <InfoTooltip title="视频码率是什么？" widthClass="w-72">
         <template #label>
           <label class="text-sm text-text-secondary">视频码率限制</label>
@@ -120,23 +99,23 @@ const crfTicks = computed<{ value: number; label: string }[]>(() => {
         />
         <span class="text-xs text-text-muted">MB</span>
       </div>
-      <p v-if="targetSizeActive" class="text-xs text-accent-yellow mt-1">
+      <p v-if="state.targetSizeActive" class="text-xs text-accent-yellow mt-1">
         已按目标体积换算码率，上方码率与 CRF 不生效
       </p>
     </div>
 
     <!-- CRF Slider -->
-    <div :class="{ 'opacity-40 pointer-events-none': !crfActive }">
+    <div :class="{ 'opacity-40 pointer-events-none': !state.crfActive }">
       <label class="text-sm text-text-secondary">
         CRF 质量 ({{ params.crfValue }})
-        <span v-if="!crfActive" class="text-accent-yellow text-xs ml-1">(已被码率限制覆盖)</span>
+        <span v-if="!state.crfActive" class="text-accent-yellow text-xs ml-1">(已被码率限制覆盖)</span>
       </label>
       <input
         v-model.number="params.crfValue"
         type="range"
         min="0"
-        :max="crfMax"
-        :disabled="!crfActive"
+        :max="state.crfMax"
+        :disabled="!state.crfActive"
         class="w-full mt-2 slider-base slider"
       />
       <div class="flex justify-between text-xs text-text-muted mt-1">
@@ -178,11 +157,11 @@ const crfTicks = computed<{ value: number; label: string }[]>(() => {
           <option value="libx265">H.265 / HEVC (更高压缩比)</option>
           <option value="libvpx-vp9">VP9 (Web优化)</option>
         </optgroup>
-        <optgroup v-if="hasNvidiaEncoders" label="NVIDIA GPU (NVENC)">
+        <optgroup v-if="state.hasNvidiaEncoders" label="NVIDIA GPU (NVENC)">
           <option value="h264_nvenc">H.264 NVENC</option>
           <option value="hevc_nvenc">HEVC NVENC</option>
         </optgroup>
-        <optgroup v-if="hasQsvEncoders" label="Intel GPU (QuickSync)">
+        <optgroup v-if="state.hasQsvEncoders" label="Intel GPU (QuickSync)">
           <option value="h264_qsv">H.264 QSV</option>
           <option value="hevc_qsv">HEVC QSV</option>
         </optgroup>
@@ -215,7 +194,7 @@ const crfTicks = computed<{ value: number; label: string }[]>(() => {
     </div>
 
     <!-- Encoding Preset (CPU + non-VP9 only) -->
-    <div v-if="showPreset">
+    <div v-if="state.showPreset">
       <InfoTooltip title="编码预设是什么意思？" widthClass="w-72">
         <template #label>
           <label class="text-sm text-text-secondary">编码速度预设</label>
@@ -254,7 +233,7 @@ const crfTicks = computed<{ value: number; label: string }[]>(() => {
     </div>
 
     <!-- NVENC Encoding Preset (GPU NVENC only) -->
-    <div v-if="showNvencPreset">
+    <div v-if="state.showNvencPreset">
       <InfoTooltip title="NVENC 预设是什么？" widthClass="w-72">
         <template #label>
           <label class="text-sm text-text-secondary">NVENC 编码预设</label>
@@ -293,7 +272,7 @@ const crfTicks = computed<{ value: number; label: string }[]>(() => {
     </div>
 
     <!-- 2-Pass (CPU + bitrate only) -->
-    <div v-if="showTwoPass" class="flex items-center gap-3">
+    <div v-if="state.showTwoPass" class="flex items-center gap-3">
       <InfoTooltip inline title="什么是 2-Pass？" widthClass="w-72">
         <template #label>
           <label class="text-sm text-text-secondary">2-Pass 编码</label>

@@ -141,5 +141,5 @@ onUnmounted(() => {
 </template>
 
 <style scoped lang="scss">
-@use "../../assets/styles/compress";
+@use "../../assets/styles/compress-detail";
 </style>

@@ -3,6 +3,7 @@ import { defineStore } from 'pinia'
 import { ref, watch } from 'vue'
 import type { PersistedPlayerData, ScreenshotMarker } from '@/views/Player/types'
 import { DEFAULT_PLAYER_DATA, MAX_MARKER_FILES } from '@/views/Player/types'
+import { COMPRESS_RESOLUTION_OPTIONS } from '@/config/compress'
 import {
   loadString,
   loadBool,
@@ -22,8 +23,8 @@ const OUTPUT_DIR_KEY = 'snve-output-dir'
 const SIDEBAR_COLLAPSED_KEY = 'snve-sidebar-collapsed'
 const SCRUB_PAUSE_KEY = 'snve-scrub-pause'
 
-/** 合法分辨率档位（与 CompressParams 的分辨率选项保持一致） */
-const RESOLUTIONS = ['original', '1920:1080', '1280:720', '854:480', '640:360']
+/** 合法分辨率档位（派生自压缩选项单一数据源） */
+const RESOLUTIONS = COMPRESS_RESOLUTION_OPTIONS.map((option) => option.value)
 /** 合法 GIF 质量档位 */
 const GIF_QUALITIES = ['high', 'medium', 'low']
 /** 合法播放顺序模式 */

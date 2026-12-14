@@ -1,5 +1,6 @@
 // 主进程与渲染进程共享的 IPC 数据类型与 electronAPI 契约（单一来源）
 import type { BatchResult, CompressBatchResult } from '@shared/batch'
+import type { CompressBatchRequest } from '@shared/compress'
 import type {
   AudioMeta,
   FileInfo,
@@ -43,6 +44,9 @@ export interface ProgressInfo {
 
 /** 批量结果结构统一由 @shared/batch 定义（主进程与渲染端共用） */
 export type { BatchFailure, BatchResult, CompressBatchResult, CompressFallback } from '@shared/batch'
+
+/** 压缩请求结构统一由 @shared/compress 定义（主进程与渲染端共用） */
+export type { CompressBatchRequest, CompressFileRequest } from '@shared/compress'
 
 /** 数据模型统一由 @shared/models 定义（主进程、preload、渲染端共用） */
 export type {
@@ -125,33 +129,8 @@ export interface ElectronAPI {
   // 音频元数据
   getAudioMeta: (filePath: string) => Promise<AudioMeta>;
 
-  compressVideo: (opts: {
-    input: string;
-    output: string;
-    crf: number;
-    resolution: string;
-    bitrate: string;
-    codec: string;
-    audioBitrate?: string;
-    preset?: string;
-    nvencPreset?: string;
-    twoPass?: boolean;
-  }) => Promise<boolean>;
-
-  batchCompress: (opts: {
-    files: {
-      input: string;
-      output: string;
-      crf: number;
-      resolution: string;
-      bitrate: string;
-      codec: string;
-      audioBitrate?: string;
-      preset?: string;
-      nvencPreset?: string;
-      twoPass?: boolean;
-    }[];
-  }) => Promise<CompressBatchResult>;
+  // 视频压缩
+  batchCompress: (opts: CompressBatchRequest) => Promise<CompressBatchResult>;
 
   // GIF 转换
   convertToGif: (opts: {
