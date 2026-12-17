@@ -62,3 +62,23 @@
 - 新增文件：`ffmpeg-shared.ts`, `ffmpeg-compress.ts`, `ffmpeg-gif.ts`, `ffmpeg-thumbnails.ts`, `composables/useScreenshot.ts`
 - 修改文件：`ffmpeg.ts`, `lock.ts`, `progress.ts`, `settings.ts`, `file.ts`, `main/index.ts`, `PlaylistPanel.vue`, `Player/types/index.ts`, `package.json`
 - **注意**：`crypto.ts` 未做任何修改，保持原始加密逻辑不变
+
+## 2026-12-17: 对端 APP SnPlayer 加密联动通知（待桌面端确认）
+
+> 来源：APP 仓库 `E:\demo\app\sn-player` 提交 `c4dc514`；已按 AGENTS.md「变动感知与通知」义务记录本通知。
+
+- **对端提交**：`c4dc514` `refactor(crypto): 抽取共享流式内核与 Isolate 脚手架 (sync snVideoEditor)`（2026-12-17，纯 APP 侧实现重构，**不改 `.enc` 字节级契约**）
+  - `crypto_isolate.dart`：`_processFile` / `_processChunkInIsolate` 合并为参数化双缓冲内核 `_streamProcess`（保持 64B 头 / CTR 计数器 / 16B 对齐 / 分块完整性校验）
+  - 新增 `crypto_isolate_runner.dart`：共享 worker 握手、进度协议、超时与销毁兜底（`crypto_service`、`parallel_crypto_scheduler` 复用）
+  - `crypto_service.dart` / `parallel_crypto_scheduler.dart` 临时文件命名改用 `TempFileNames`
+  - `config/crypto.dart` 仅删除未使用的 `reservedSize`、`ciphertextOffset`，契约常量数值不变
+- **桌面端 `npm run sync:check` 当前检出 6 处对端漂移**（基线 `updatedAt: 2026-11-28`）：
+  - `lib/config/crypto.dart` `c4dc514`、`lib/services/crypto_service.dart` `c4dc514`、`lib/services/crypto_isolate.dart` `c4dc514`、`lib/services/parallel_crypto_scheduler.dart` `c4dc514`
+  - `lib/utils/crypto_utils.dart` `a6fd1df`（2026-11-28，本次联动前已存在）
+  - `docs/encrypted-file-format.md` `3197d77`（2026-11-28，本次联动前已存在）
+- **桌面端待办**：
+  1. 审阅上述 APP 提交 diff，确认不影响 64B 头 / PBKDF2 10 次 / AES-256-CTR 偏移 64 / 16B 对齐语义
+  2. 完成双向回归：桌面加密小文件 + ≥64MB 大文件 → APP 播放/拖动/导出；APP 加密 → 桌面解密并播放；核对偏移 32 为 `0x02`、PBKDF2 为 10 次
+  3. 确认后在桌面仓库运行 `npm run sync:check -- --update` 更新 `scripts/crypto-sync-baseline.json`，提交说明标注 `(sync SnPlayer)`
+  4. 若审阅发现契约受影响，立即联系对端并暂缓发版
+- **状态**：APP 侧 `scripts/crypto-sync-baseline.json` 与桌面端基线均**尚未**更新，等待桌面端确认与回归后各自 `--update` 对齐。
