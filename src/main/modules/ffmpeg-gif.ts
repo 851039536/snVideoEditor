@@ -5,6 +5,7 @@ import { resetCancelled } from './ffmpeg-shared'
 import { runFfmpeg } from './ffmpeg-runner'
 import { runBatch } from './batch-runner'
 import { assertInputFileExists, disposePath } from './fs-utils'
+import { AppError } from './errors'
 import type { BatchResult } from '@shared/batch'
 
 export interface GifOptions {
@@ -95,8 +96,9 @@ export async function convertToGif(opts: GifOptions): Promise<boolean> {
     if (paletteResult.cancelled) {
       return false
     }
-    throw new Error(
-      `FFmpeg 调色板生成失败 (code: ${paletteResult.exitCode}): ${paletteResult.stderr.tail()}`
+    throw new AppError(
+      `FFmpeg 调色板生成失败 (code: ${paletteResult.exitCode}): ${paletteResult.stderr.tail()}`,
+      { code: 'FFMPEG_FAILED' }
     )
   }
 
@@ -131,7 +133,7 @@ export async function convertToGif(opts: GifOptions): Promise<boolean> {
       return false
     }
     if (!result.ok) {
-      throw new Error(`FFmpeg GIF生成失败 (code: ${result.exitCode}): ${result.stderr.tail()}`)
+      throw new AppError(`FFmpeg GIF生成失败 (code: ${result.exitCode}): ${result.stderr.tail()}`, { code: 'FFMPEG_FAILED' })
     }
     return true
   } finally {

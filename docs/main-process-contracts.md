@@ -1,7 +1,7 @@
 # 主进程契约（改这四块之前必读）
 
 > 本文只写「不看代码就会踩坑」的隐含约定，不写架构综述。
-> 涉及实现：`src/main/modules/lock.ts`、`src/main/ipc/operation.ts`、`src/preload/types.ts`、`src/main/ipc/*.ts`。
+> 涉及实现：`src/main/modules/lock.ts`、`src/main/ipc/operation.ts`、`src/main/modules/errors.ts`、`src/preload/types.ts`、`src/main/ipc/*.ts`。
 > **改动其中任一块，请同步改本文；本文过期等于没有。**
 
 ---
@@ -113,6 +113,16 @@ wrapPreviewOperation<Pick<XOptions, 'input' | 'output'>>('video:xxx', 'progressT
 - `Pick<XOptions, …>` 是**边界白名单**：决定渲染端"允许传哪些字段"，形状由模块的 `*Options` 唯一决定
 - 业务函数签名收敛为 `(opts: TOpts & { onProgress }) => Promise<unknown>`，禁止再写 `{ ...opts, onProgress }`
 - 纯文件读写（`webpaths:*`、`download:*History*`、`dialog:confirm`）不要套 `wrapOperation`：它们不涉及子进程，套上只会制造"锁被占用"的假故障
+
+---
+
+## 5. 错误模型
+
+- **可预期失败一律 `AppError`**（`src/main/modules/errors.ts`）：`new AppError(中文文案, { code, cause? })`；`message` 直接展示给用户，文案与改造前逐字一致；`code` 取 `AppErrorCode` 枚举（`INVALID_INPUT` / `FFMPEG_FAILED` / `IO_FAILED` / `NETWORK_FAILED` / `PROBE_FAILED` / `TTS_UNAVAILABLE` / `TTS_FAILED` / `OPERATION_BUSY`），供日志聚合与后续分支使用，不展示给用户。
+- **编程错误 / 内部标记仍用 `Error`**：如网页解析的重试标记 `RetryableError`、归一化未知抛出值的 `new Error(String(e))`；不要把编程 bug 包装成 `AppError`。
+- **锁被占用仍是 `OperationBusyError`**：由 `lock.ts` 抛出，与 `AppError` 职责不同，渲染端依赖其文案，不要合并。
+- **渲染端按文案展示**：IPC reject 经 Electron 包装成 `Error invoking remote method '通道': AppError: 文案`，当前渲染层不做错误文本分支；调整 `message` 会被视为用户可见变更，需人工冒烟。
+- **加密模块豁免待联动**：`src/main/modules/crypto.ts` 属 SnPlayer 联动监控文件，仍使用 `Error`；将其迁移到 `AppError` 必须与对端同步提交。
 
 ---
 

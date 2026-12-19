@@ -3,6 +3,7 @@ import { app } from 'electron'
 import * as path from 'path'
 import * as fs from 'fs'
 import { readJsonFile, writeJsonFileAtomic } from './json-persist'
+import { AppError } from './errors'
 
 /** 网页路径下载状态（字段需与渲染端 views/Download/types 保持对齐） */
 export type WebPageStatus = 'pending' | 'downloaded'
@@ -80,10 +81,10 @@ export class WebPathsManager {
       const raw = fs.readFileSync(sourcePath, 'utf-8')
       parsed = JSON.parse(raw)
     } catch {
-      throw new Error('备份文件不是有效的 JSON，无法还原')
+      throw new AppError('备份文件不是有效的 JSON，无法还原', { code: 'INVALID_INPUT' })
     }
     if (!Array.isArray(parsed)) {
-      throw new Error('备份文件格式错误：根节点必须是数组')
+      throw new AppError('备份文件格式错误：根节点必须是数组', { code: 'INVALID_INPUT' })
     }
     const entries = normalizeEntries(parsed)
     this.saveAll(entries)
@@ -94,7 +95,7 @@ export class WebPathsManager {
 /** 解析文件根节点：必须是数组，否则抛错交由 json-persist 按损坏处理 */
 function parseEntriesFile(raw: unknown): WebPageEntry[] {
   if (!Array.isArray(raw)) {
-    throw new Error('根节点不是数组')
+    throw new AppError('根节点不是数组', { code: 'INVALID_INPUT' })
   }
   return normalizeEntries(raw)
 }

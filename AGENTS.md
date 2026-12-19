@@ -400,7 +400,7 @@ wrapOperation<Pick<BatchCryptoOptions, 'files' | 'password'>>(
 
 ## 文档
 
-- `docs/main-process-contracts.md`：操作锁语义 / 取消模型 / 进度事件 schema / IPC 通道命名四条隐含契约——改动对应代码必须同步该文档
+- `docs/main-process-contracts.md`：操作锁语义 / 取消模型 / 进度事件 schema / IPC 通道命名 / 错误模型五条隐含契约——改动对应代码必须同步该文档
 - `docs/encrypted-file-format.md`：`.enc` 字节级格式（与 SnPlayer 强制同源）
 - `docs/archive/main-layer-optimization-plan.md`：主进程三层优化的清单与逐批执行记录（已完成 39/45 项并归档，剩余 6 项按风险与授权要求保留；新改动不必续写该文件）
 

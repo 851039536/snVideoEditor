@@ -3,6 +3,10 @@ import { app } from 'electron'
 import { spawn, spawnSync, execSync, type ChildProcess } from 'child_process'
 import * as path from 'path'
 import * as fs from 'fs'
+import { createLogger } from './logger'
+import { AppError } from './errors'
+
+const logger = createLogger('ffmpeg-shared')
 
 /**
  * 打包后的 Electron 应用里，原生二进制可能被打进 app.asar（不可执行）。
@@ -37,7 +41,8 @@ function canExecute(binaryPath: string): boolean {
       windowsHide: true
     })
     return result.status === 0 || !result.error
-  } catch {
+  } catch (e) {
+    logger.debug('二进制可执行性检查异常：', binaryPath, e)
     return false
   }
 }
@@ -75,8 +80,9 @@ function resolveBinary(spec: BinarySpec): string {
         return unpacked
       }
     }
-  } catch {
+  } catch (e) {
     // 该包不可用，继续下一级
+    logger.debug('二进制 npm 包不可用：', spec.pkgName, e)
   }
 
   const exe = process.platform === 'win32' ? `${spec.exeName}.exe` : spec.exeName
@@ -97,11 +103,12 @@ function resolveBinary(spec: BinarySpec): string {
     if (sysPath && canExecute(sysPath)) {
       return sysPath
     }
-  } catch {
+  } catch (e) {
     // 系统 PATH 中也没找到
+    logger.debug(`系统 PATH 未找到 ${spec.exeName}：`, e)
   }
 
-  throw new Error(spec.missingMessage)
+  throw new AppError(spec.missingMessage, { code: 'FFMPEG_FAILED' })
 }
 
 /** 解析 ffmpeg 路径（ffmpeg-static 直接导出字符串路径） */

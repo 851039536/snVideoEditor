@@ -8,6 +8,7 @@ import { loadQueueFile, saveQueueFile, DEFAULT_DOWNLOAD_FILE_NAME } from './down
 import { killFfmpegProc } from './ffmpeg-shared'
 import { ensureDir, disposePath } from './fs-utils'
 import { createLogger } from './logger'
+import { AppError } from './errors'
 import { formatDuration } from '@shared/time'
 import type { QueueItemDTO, QueueStatusDTO } from '@shared/models'
 import type { ChildProcess } from 'child_process'
@@ -82,8 +83,9 @@ export class DownloadQueueManager {
   enqueue(opts: DownloadOptions & { fileName?: string }): QueueItem {
     // 队列已满直接拒绝
     if (this.items.length >= MAX_QUEUE_SIZE) {
-      throw new Error(
-        `下载队列已满 (上限 ${MAX_QUEUE_SIZE} 个)。请等待部分任务完成或清空已完成项后再添加。`
+      throw new AppError(
+        `下载队列已满 (上限 ${MAX_QUEUE_SIZE} 个)。请等待部分任务完成或清空已完成项后再添加。`,
+        { code: 'OPERATION_BUSY' }
       )
     }
 

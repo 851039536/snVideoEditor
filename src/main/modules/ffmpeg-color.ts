@@ -5,6 +5,7 @@ import { resetCancelled } from './ffmpeg-shared'
 import { runFfmpeg } from './ffmpeg-runner'
 import { runBatch } from './batch-runner'
 import { assertInputFileExists } from './fs-utils'
+import { AppError } from './errors'
 import { clamp } from '@shared/math'
 import type { BatchResult } from '@shared/batch'
 
@@ -109,7 +110,7 @@ export async function adjustColor(opts: ColorAdjustOptions): Promise<boolean> {
     return false
   }
   if (!result.ok) {
-    throw new Error(`FFmpeg 色彩调整失败 (code: ${result.exitCode}): ${result.stderr.tail()}`)
+    throw new AppError(`FFmpeg 色彩调整失败 (code: ${result.exitCode}): ${result.stderr.tail()}`, { code: 'FFMPEG_FAILED' })
   }
   return true
 }

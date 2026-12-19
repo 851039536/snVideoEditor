@@ -3,6 +3,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 import { decryptFile } from './crypto'
 import { disposePath } from './fs-utils'
+import { AppError } from './errors'
 import { isEncryptedFile } from '@shared/mediaExt'
 
 /**
@@ -20,16 +21,16 @@ export async function decryptForPlayback(
   tempDir: string
 ): Promise<string> {
   if (!fs.existsSync(input)) {
-    throw new Error(`文件不存在: ${input}`)
+    throw new AppError(`文件不存在: ${input}`, { code: 'INVALID_INPUT' })
   }
 
   if (!password || password.length < 4) {
-    throw new Error('密码至少需要4个字符')
+    throw new AppError('密码至少需要4个字符', { code: 'INVALID_INPUT' })
   }
 
   // 校验看起来像加密文件（带 .enc 后缀）
   if (!isEncryptedFile(input)) {
-    throw new Error('不是加密视频文件（缺少 .enc 扩展名）')
+    throw new AppError('不是加密视频文件（缺少 .enc 扩展名）', { code: 'INVALID_INPUT' })
   }
 
   // 生成临时输出路径
@@ -47,7 +48,7 @@ export async function decryptForPlayback(
     })
 
     if (!ok) {
-      throw new Error('解密未完成（可能已被取消）')
+      throw new AppError('解密未完成（可能已被取消）', { code: 'IO_FAILED' })
     }
 
     return tempPath

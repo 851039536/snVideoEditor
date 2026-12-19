@@ -8,6 +8,7 @@ import type { ChildProcess } from 'child_process'
 import { runFfmpeg } from './ffmpeg-runner'
 import { DEFAULT_UA } from './download-shared'
 import { ensureDir, disposePath } from './fs-utils'
+import { AppError } from './errors'
 import { formatSpeed } from '@shared/format'
 
 // ─── 类型 ────────────────────────────────────────────────────────────────────
@@ -123,7 +124,7 @@ async function chromiumFetch(
   })
 
   if (!resp.ok) {
-    throw new Error(`HTTP ${resp.status} ${resp.statusText}`)
+    throw new AppError(`HTTP ${resp.status} ${resp.statusText}`, { code: 'NETWORK_FAILED' })
   }
 
   const arrayBuffer = await resp.arrayBuffer()
@@ -321,15 +322,16 @@ export async function downloadViaChromium(
 
     // 检测主播放列表（含 #EXT-X-STREAM-INF）
     if (m3u8Content.includes('#EXT-X-STREAM-INF')) {
-      throw new Error(
-        '检测到主播放列表 (master playlist)，请先选择具体清晰度的 m3u8 地址。'
+      throw new AppError(
+        '检测到主播放列表 (master playlist)，请先选择具体清晰度的 m3u8 地址。',
+        { code: 'INVALID_INPUT' }
       )
     }
 
     // 解析 TS 分片及真实时长
     const parsedSegs = parseTsSegments(m3u8Content, opts.url)
     if (parsedSegs.length === 0) {
-      throw new Error('m3u8 播放列表中未找到视频分片，可能不是有效的流媒体地址。')
+      throw new AppError('m3u8 播放列表中未找到视频分片，可能不是有效的流媒体地址。', { code: 'INVALID_INPUT' })
     }
 
     // ─── 阶段 2：通过 Chromium 下载所有 TS 分片 ───
@@ -430,8 +432,9 @@ async function convertLocalM3u8(
 
   if (!result.ok) {
     try { await fs.promises.unlink(partPath) } catch { /* ignore */ }
-    throw new Error(
-      `FFmpeg 合并失败 (code: ${result.exitCode}): ${result.stderr.tail(500)}`
+    throw new AppError(
+      `FFmpeg 合并失败 (code: ${result.exitCode}): ${result.stderr.tail(500)}`,
+      { code: 'FFMPEG_FAILED' }
     )
   }
 
@@ -439,8 +442,9 @@ async function convertLocalM3u8(
     await fs.promises.rename(partPath, opts.output)
   } catch (e) {
     // 目标被占用等场景保留 .part，便于重试或手动恢复
-    throw new Error(
-      `写入输出文件失败 (${opts.output}): ${e instanceof Error ? e.message : String(e)}`
+    throw new AppError(
+      `写入输出文件失败 (${opts.output}): ${e instanceof Error ? e.message : String(e)}`,
+      { code: 'IO_FAILED' }
     )
   }
 

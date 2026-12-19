@@ -5,6 +5,10 @@ import { resetCancelled, timeToSeconds, type ProgressCallback } from './ffmpeg-s
 import { runFfmpeg } from './ffmpeg-runner'
 import { probeMedia } from './ffmpeg-probe'
 import { assertInputFileExists, disposePath } from './fs-utils'
+import { createLogger } from './logger'
+import { AppError } from './errors'
+
+const logger = createLogger('split-merge')
 
 export interface SplitOptions {
   input: string
@@ -28,7 +32,8 @@ async function probeDuration(filePath: string): Promise<number> {
     const info = await probeMedia(filePath)
     const dur = parseFloat(info.format?.duration ?? '')
     return Number.isFinite(dur) && dur >= 0 ? dur : 0
-  } catch {
+  } catch (e) {
+    logger.debug('探测文件时长失败，进度将退化为 0：', filePath, e)
     return 0
   }
 }
@@ -59,7 +64,7 @@ export async function splitVideo(opts: SplitOptions): Promise<boolean> {
     return false
   }
   if (!result.ok) {
-    throw new Error(`FFmpeg 分割失败 (code: ${result.exitCode}): ${result.stderr.tail()}`)
+    throw new AppError(`FFmpeg 分割失败 (code: ${result.exitCode}): ${result.stderr.tail()}`, { code: 'FFMPEG_FAILED' })
   }
   return true
 }
@@ -68,7 +73,7 @@ export async function splitVideo(opts: SplitOptions): Promise<boolean> {
 
 export async function mergeVideos(opts: MergeOptions): Promise<boolean> {
   if (opts.inputs.length === 0) {
-    throw new Error('没有提供要合并的视频文件')
+    throw new AppError('没有提供要合并的视频文件', { code: 'INVALID_INPUT' })
   }
 
   resetCancelled()
@@ -78,7 +83,9 @@ export async function mergeVideos(opts: MergeOptions): Promise<boolean> {
   try {
     const durations = await Promise.all(opts.inputs.map(probeDuration))
     totalDurationSec = durations.reduce((sum, d) => sum + d, 0)
-  } catch { /* ignore, fallback to 0 */ }
+  } catch (e) {
+    logger.debug('合并时长预估失败，进度将退化为 0：', e)
+  }
 
   const concatDir = path.dirname(opts.output)
   const concatListPath = path.join(
@@ -110,7 +117,7 @@ export async function mergeVideos(opts: MergeOptions): Promise<boolean> {
       return false
     }
     if (!result.ok) {
-      throw new Error(`FFmpeg 合并失败 (code: ${result.exitCode}): ${result.stderr.tail()}`)
+      throw new AppError(`FFmpeg 合并失败 (code: ${result.exitCode}): ${result.stderr.tail()}`, { code: 'FFMPEG_FAILED' })
     }
     return true
   } finally {

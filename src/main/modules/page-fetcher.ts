@@ -2,6 +2,7 @@
 import { BrowserWindow, screen, type Session } from 'electron'
 import { DEFAULT_UA, type PageFetchResult } from './download-shared'
 import { createLogger } from './logger'
+import { AppError } from './errors'
 
 const logger = createLogger('page-fetcher')
 
@@ -150,15 +151,17 @@ function attachM3u8Listener(session: Session, onUrl: (url: string) => void): () 
       onUrl(details.url)
       callback({ cancel: false })
     })
-  } catch {
+  } catch (e) {
     // 某些 session 配置下 webRequest 不可用
+    logger.debug('webRequest 不可用，无法拦截 m3u8 请求：', e)
     return (): void => {}
   }
   return (): void => {
     try {
       session.webRequest.onBeforeRequest(null)
-    } catch {
+    } catch (e) {
       // 注销失败不影响结果，窗口销毁后监听器也不会再被触发
+      logger.debug('注销 m3u8 请求监听失败：', e)
     }
   }
 }
@@ -177,7 +180,8 @@ async function extractSessionCookies(
       name: c.name,
       value: c.value
     }))
-  } catch {
+  } catch (e) {
+    logger.debug('读取会话 Cookie 失败，按空列表继续：', e)
     return []
   }
 }
@@ -218,7 +222,7 @@ export async function fetchPageM3u8ViaBrowser(pageUrl: string): Promise<PageFetc
     // 提前校验，避免无效地址被无意义地重试
     new URL(pageUrl)
   } catch {
-    throw new Error(`无效的网页地址: ${pageUrl}`)
+    throw new AppError(`无效的网页地址: ${pageUrl}`, { code: 'INVALID_INPUT' })
   }
 
   let lastError: Error | null = null
@@ -242,9 +246,9 @@ export async function fetchPageM3u8ViaBrowser(pageUrl: string): Promise<PageFetc
   const reason = lastError?.message ?? '未知错误'
   if (attemptsUsed <= 1) {
     // 单次尝试就失败：保留原始文案（含人工排查建议）
-    throw new Error(reason)
+    throw new AppError(reason, { code: 'NETWORK_FAILED' })
   }
-  throw new Error(`网页解析失败（已自动重试 ${attemptsUsed - 1} 次）。\n${reason}`)
+  throw new AppError(`网页解析失败（已自动重试 ${attemptsUsed - 1} 次）。\n${reason}`, { code: 'NETWORK_FAILED' })
 }
 
 /**

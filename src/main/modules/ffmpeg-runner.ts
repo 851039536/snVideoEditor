@@ -2,6 +2,10 @@
 import { spawn, type ChildProcess } from 'child_process'
 import { StringDecoder } from 'string_decoder'
 import * as os from 'os'
+import { createLogger } from './logger'
+import { AppError } from './errors'
+
+const logger = createLogger('ffmpeg-runner')
 import {
   getFfmpegPath,
   parseProgressLine,
@@ -112,8 +116,9 @@ function lowerProcessPriority(proc: ChildProcess): void {
   }
   try {
     os.setPriority(proc.pid, os.constants.priority.PRIORITY_BELOW_NORMAL)
-  } catch {
+  } catch (e) {
     // 设置优先级失败不影响转码
+    logger.debug('设置进程优先级失败，继续转码：', e)
   }
 }
 
@@ -191,7 +196,7 @@ function resolveOnClose(
 /** 进程启动失败收尾：清理引用并 reject */
 function rejectOnSpawnError(proc: ChildProcess, err: Error, reject: (err: Error) => void): void {
   clearFfmpegProc(proc)
-  reject(new Error(`启动 FFmpeg 失败 (${getFfmpegPath()}): ${err.message}`))
+  reject(new AppError(`启动 FFmpeg 失败 (${getFfmpegPath()}): ${err.message}`, { code: 'FFMPEG_FAILED' }))
 }
 
 /**

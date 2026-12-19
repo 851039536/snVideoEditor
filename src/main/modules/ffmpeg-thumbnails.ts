@@ -8,6 +8,7 @@ import type { ProgressCallback } from './ffmpeg-shared'
 import { runFfmpeg } from './ffmpeg-runner'
 import { ensureDir, assertInputFileExists, disposePath } from './fs-utils'
 import { secondsToTimecode } from '@shared/time'
+import { AppError } from './errors'
 
 export interface ScreenshotOptions {
   input: string
@@ -58,7 +59,7 @@ export async function captureScreenshot(opts: ScreenshotOptions): Promise<boolea
     return false
   }
   if (!result.ok) {
-    throw new Error(`FFmpeg 截图失败 (code: ${result.exitCode}): ${result.stderr.tail()}`)
+    throw new AppError(`FFmpeg 截图失败 (code: ${result.exitCode}): ${result.stderr.tail()}`, { code: 'FFMPEG_FAILED' })
   }
   return true
 }
@@ -104,8 +105,9 @@ export async function generateThumbnailSprite(
   }
   if (!extractResult.ok) {
     cleanupThumbnailDir(opts.outputDir)
-    throw new Error(
-      `缩略图帧提取失败 (code: ${extractResult.exitCode}): ${extractResult.stderr.tail()}`
+    throw new AppError(
+      `缩略图帧提取失败 (code: ${extractResult.exitCode}): ${extractResult.stderr.tail()}`,
+      { code: 'FFMPEG_FAILED' }
     )
   }
 
@@ -117,7 +119,7 @@ export async function generateThumbnailSprite(
   const count = frameFiles.length
   if (count === 0) {
     cleanupThumbnailDir(opts.outputDir)
-    throw new Error('未提取到任何缩略图帧')
+    throw new AppError('未提取到任何缩略图帧', { code: 'FFMPEG_FAILED' })
   }
 
   if (opts.onProgress) {
@@ -154,7 +156,7 @@ export async function generateThumbnailSprite(
     return { spriteUrl: '', vttUrl: '', count: 0, interval }
   }
   if (!tileResult.ok) {
-    throw new Error(`缩略图拼接失败 (code: ${tileResult.exitCode}): ${tileResult.stderr.tail()}`)
+    throw new AppError(`缩略图拼接失败 (code: ${tileResult.exitCode}): ${tileResult.stderr.tail()}`, { code: 'FFMPEG_FAILED' })
   }
 
   if (opts.onProgress) {

@@ -4,6 +4,7 @@ import { resetCancelled } from './ffmpeg-shared'
 import { runFfmpeg } from './ffmpeg-runner'
 import { runBatch } from './batch-runner'
 import { assertInputFileExists } from './fs-utils'
+import { AppError } from './errors'
 import { AUDIO_EXTENSIONS } from '@shared/mediaExt'
 import type { BatchResult } from '@shared/batch'
 
@@ -70,9 +71,9 @@ export async function convertFormat(opts: ConvertOptions): Promise<boolean> {
   if (!result.ok) {
     const errMsg = result.stderr.tail()
     if (opts.copy) {
-      throw new Error(`格式转换失败（编码可能不兼容，请尝试重编码模式）: ${errMsg}`)
+      throw new AppError(`格式转换失败（编码可能不兼容，请尝试重编码模式）: ${errMsg}`, { code: 'FFMPEG_FAILED' })
     }
-    throw new Error(`格式转换失败 (code: ${result.exitCode}): ${errMsg}`)
+    throw new AppError(`格式转换失败 (code: ${result.exitCode}): ${errMsg}`, { code: 'FFMPEG_FAILED' })
   }
   return true
 }

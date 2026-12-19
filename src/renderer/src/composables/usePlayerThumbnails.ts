@@ -88,10 +88,10 @@ export function usePlayerThumbnails(deps: {
           thumbnailCache.delete(oldest);
         }
       }
-    } catch (_e) {
-      // Silently skip — thumbnail generation is best-effort
+    } catch (e) {
+      // 缩略图生成是尽力而为的增强功能，失败时静默跳过
       if (myGen === thumbGenId) {
-        console.warn('Thumbnail generation failed:', _e);
+        console.warn('缩略图生成失败:', e);
       }
     } finally {
       if (myGen === thumbGenId) {

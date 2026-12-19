@@ -4,7 +4,7 @@ import { runFfmpeg } from './ffmpeg-runner'
 import { getVideoMeta } from './ffmpeg-probe'
 import { disposePath } from './fs-utils'
 import { createLogger } from './logger'
-import { toMessage } from './errors'
+import { AppError, toMessage } from './errors'
 
 const logger = createLogger('compress')
 
@@ -98,7 +98,7 @@ export async function verifyCompressedOutput(outputPath: string): Promise<void> 
   try {
     await fs.promises.access(outputPath)
   } catch {
-    throw new Error(`压缩输出文件缺失: ${outputPath}`)
+    throw new AppError(`压缩输出文件缺失: ${outputPath}`, { code: 'IO_FAILED' })
   }
 
   let invalidReason = ''
@@ -124,5 +124,5 @@ export async function verifyCompressedOutput(outputPath: string): Promise<void> 
 
   logger.error('压缩产物校验失败，删除输出：', outputPath, invalidReason.slice(0, 200))
   disposePath(outputPath)
-  throw new Error(`压缩结果校验失败，已删除损坏的输出文件: ${invalidReason.slice(0, 300)}`)
+  throw new AppError(`压缩结果校验失败，已删除损坏的输出文件: ${invalidReason.slice(0, 300)}`, { code: 'FFMPEG_FAILED' })
 }

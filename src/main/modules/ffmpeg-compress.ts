@@ -8,7 +8,7 @@ import { runFfmpeg } from './ffmpeg-runner'
 import { runBatch } from './batch-runner'
 import { assertInputFileExists, disposePath } from './fs-utils'
 import { createLogger } from './logger'
-import { toMessage } from './errors'
+import { AppError, toMessage } from './errors'
 import { buildCompressArgs, type GpuPipelineMode } from './ffmpeg-compress-args'
 import { NULL_SINK, extractErrorSummary, verifyCompressedOutput } from './ffmpeg-compress-verify'
 import type { CompressBatchResult, CompressFallback } from '@shared/batch'
@@ -64,9 +64,9 @@ async function runCompressPass(
 }
 
 /** 统一压缩失败文案：单遍不带后缀，2-pass 标注「第 N 遍」 */
-function compressFailureError(label: string, stderrText: string): Error {
+function compressFailureError(label: string, stderrText: string): AppError {
   const suffix = label ? `（${label}）` : ''
-  return new Error(`FFmpeg 压缩失败${suffix}:\n${extractErrorSummary(stderrText)}`)
+  return new AppError(`FFmpeg 压缩失败${suffix}:\n${extractErrorSummary(stderrText)}`, { code: 'FFMPEG_FAILED' })
 }
 
 /**

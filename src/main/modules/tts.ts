@@ -212,7 +212,7 @@ export async function batchSynthesize(opts: BatchTtsOptions): Promise<BatchResul
         text = cleanMarkdown(text)
       }
       if (!text.trim()) {
-        throw new Error('文本内容为空，无可合成内容')
+        throw new AppError('文本内容为空，无可合成内容', { code: 'INVALID_INPUT' })
       }
 
       return synthesizeToFile(text, opts.voice, opts.rate, file.output)

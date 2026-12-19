@@ -6,6 +6,7 @@ import { isCancelled, resetCancelled, type ProgressCallback } from './ffmpeg-sha
 import { runFfmpeg } from './ffmpeg-runner'
 import { getTempClipsDir } from './temp-paths'
 import { assertInputFileExists, disposePath } from './fs-utils'
+import { AppError } from './errors'
 import { splitVideo, mergeVideos } from './ffmpeg-split-merge'
 
 // ─── 接口定义 ─────────────────────────────────────────────────────────────────
@@ -56,7 +57,7 @@ function buildAtempoChain(speed: number): string {
 export async function changeSpeed(opts: SpeedChangeOptions): Promise<boolean> {
   assertInputFileExists(opts.input)
   if (opts.speed <= 0) {
-    throw new Error('速度倍率必须大于 0')
+    throw new AppError('速度倍率必须大于 0', { code: 'INVALID_INPUT' })
   }
 
   resetCancelled()
@@ -99,7 +100,7 @@ export async function changeSpeed(opts: SpeedChangeOptions): Promise<boolean> {
     return false
   }
   if (!result.ok) {
-    throw new Error(`FFmpeg 变速失败 (code: ${result.exitCode}): ${result.stderr.tail()}`)
+    throw new AppError(`FFmpeg 变速失败 (code: ${result.exitCode}): ${result.stderr.tail()}`, { code: 'FFMPEG_FAILED' })
   }
   return true
 }

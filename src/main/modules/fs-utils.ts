@@ -1,6 +1,7 @@
 // 文件系统原语：目录创建与路径清理的幂等封装
 import * as fs from 'fs'
 import { createLogger } from './logger'
+import { AppError } from './errors'
 
 const logger = createLogger('fs')
 
@@ -12,7 +13,7 @@ export function ensureDir(dir: string): void {
 /** 校验输入文件存在，不存在时抛出面向用户的中文错误 */
 export function assertInputFileExists(input: string): void {
   if (!fs.existsSync(input)) {
-    throw new Error(`输入文件不存在: ${input}`)
+    throw new AppError(`输入文件不存在: ${input}`, { code: 'INVALID_INPUT' })
   }
 }
 
