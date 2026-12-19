@@ -4,7 +4,7 @@ import * as fs from 'fs'
 import { resetCancelled, timeToSeconds, type ProgressCallback } from './ffmpeg-shared'
 import { runFfmpeg } from './ffmpeg-runner'
 import { probeMedia } from './ffmpeg-probe'
-import { disposePath } from './fs-utils'
+import { assertInputFileExists, disposePath } from './fs-utils'
 
 export interface SplitOptions {
   input: string
@@ -36,9 +36,7 @@ async function probeDuration(filePath: string): Promise<number> {
 // ─── splitVideo ───────────────────────────────────────────────────────────────
 
 export async function splitVideo(opts: SplitOptions): Promise<boolean> {
-  if (!fs.existsSync(opts.input)) {
-    throw new Error(`输入文件不存在: ${opts.input}`)
-  }
+  assertInputFileExists(opts.input)
 
   resetCancelled()
 

@@ -4,6 +4,7 @@ import type { ProgressCallback } from './ffmpeg-shared'
 import { resetCancelled } from './ffmpeg-shared'
 import { runFfmpeg } from './ffmpeg-runner'
 import { runBatch } from './batch-runner'
+import { assertInputFileExists } from './fs-utils'
 import { clamp } from '@shared/math'
 import type { BatchResult } from '@shared/batch'
 
@@ -70,9 +71,7 @@ function buildFilterChain(brightness: number, contrast: number, saturation: numb
  * 对单个视频文件执行色彩调整
  */
 export async function adjustColor(opts: ColorAdjustOptions): Promise<boolean> {
-  if (!fs.existsSync(opts.input)) {
-    throw new Error(`输入文件不存在: ${opts.input}`)
-  }
+  assertInputFileExists(opts.input)
 
   resetCancelled()
 

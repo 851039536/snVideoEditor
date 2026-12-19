@@ -6,7 +6,7 @@ import * as path from 'path'
 import * as fs from 'fs'
 import type { ProgressCallback } from './ffmpeg-shared'
 import { runFfmpeg } from './ffmpeg-runner'
-import { ensureDir, disposePath } from './fs-utils'
+import { ensureDir, assertInputFileExists, disposePath } from './fs-utils'
 import { secondsToTimecode } from '@shared/time'
 
 export interface ScreenshotOptions {
@@ -37,9 +37,7 @@ export interface ThumbnailSpriteResult {
  * 截取指定时间点的单帧图片
  */
 export async function captureScreenshot(opts: ScreenshotOptions): Promise<boolean> {
-  if (!fs.existsSync(opts.input)) {
-    throw new Error(`输入文件不存在: ${opts.input}`)
-  }
+  assertInputFileExists(opts.input)
 
   const result = await runFfmpeg({
     args: [
@@ -71,9 +69,7 @@ export async function captureScreenshot(opts: ScreenshotOptions): Promise<boolea
 export async function generateThumbnailSprite(
   opts: ThumbnailSpriteOptions
 ): Promise<ThumbnailSpriteResult> {
-  if (!fs.existsSync(opts.input)) {
-    throw new Error(`输入文件不存在: ${opts.input}`)
-  }
+  assertInputFileExists(opts.input)
 
   const thumbW = opts.thumbWidth ?? 160
   const thumbH = opts.thumbHeight ?? 90

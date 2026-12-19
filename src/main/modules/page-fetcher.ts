@@ -1,5 +1,5 @@
 // 不可见窗口抓取网页 m3u8：拦截网络请求、收集 Cookie，并在反爬验证页/超时时自动重试
-import { BrowserWindow, screen } from 'electron'
+import { BrowserWindow, screen, type Session } from 'electron'
 import { DEFAULT_UA, type PageFetchResult } from './download-shared'
 import { createLogger } from './logger'
 
@@ -35,6 +35,12 @@ interface RetryableError extends Error {
   retryable?: boolean
 }
 
+/** 统一管理的定时器注册表 */
+interface TimerRegistry {
+  later: (delayMs: number, run: () => void) => void
+  clearAll: () => void
+}
+
 /** 构造带重试标记的错误 */
 function fetchError(message: string, retryable: boolean): RetryableError {
   const err = new Error(message) as RetryableError
@@ -67,6 +73,138 @@ function onScreenBounds(): { x: number; y: number; width: number; height: number
     width: Math.min(1024, workArea.width),
     height: Math.min(720, workArea.height)
   }
+}
+
+/** 创建抓取窗口并完成会话级设置（不抢焦点、静音、拒弹窗、统一 UA） */
+function createFetchWindow(): BrowserWindow {
+  const bounds = onScreenBounds()
+  const win = new BrowserWindow({
+    show: false,
+    ...bounds,
+    // 置顶 + 全透明：不会被用户的其他窗口遮挡（遮挡会让页面变成 hidden），视觉上又不可见
+    alwaysOnTop: true,
+    opacity: 0,
+    webPreferences: {
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      // 允许加载外部资源（图片、脚本）
+      images: true,
+      javascript: true,
+      // 窗口不在前景时也不节流定时器/动画，否则验证脚本与播放器停在原地
+      backgroundThrottling: false,
+      // 专用持久化会话：验证通行 Cookie 跨窗口、跨启动复用
+      partition: FETCH_PARTITION
+    }
+  })
+
+  // 不在任务栏显示
+  win.setSkipTaskbar(true)
+  // 播放页可能带声音，静音避免干扰用户
+  win.webContents.setAudioMuted(true)
+  // 拦截弹窗广告，避免验证过程中被新窗口打断
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+
+  // UA 必须会话级统一：loadURL 的 userAgent 只作用于主文档，
+  // 子框架与子资源会退回会话默认 UA，两套 UA 并存会被反爬直接判定为机器人
+  win.webContents.session.setUserAgent(DEFAULT_UA, 'zh-CN,zh;q=0.9,en;q=0.8')
+
+  // 真正 show 出来（构造时已设为全透明，showInactive 不抢焦点）：页面 visibilityState 变成 visible，
+  // Cloudflare 等验证脚本才会开始执行；再让鼠标穿透，用户既看不见窗口也不会被它挡住点击。
+  // Linux 不支持鼠标穿透，透明窗口会盖住屏幕左上角并吞掉点击，因此那里保持窗口隐藏。
+  if (process.platform !== 'linux') {
+    win.showInactive()
+    win.setIgnoreMouseEvents(true, { forward: true })
+  }
+  return win
+}
+
+/** 创建定时器注册表：受 cleanup() 统一管理，收尾时全部清除 */
+function createTimerRegistry(): TimerRegistry {
+  const timers = new Set<ReturnType<typeof setTimeout>>()
+  return {
+    later(delayMs: number, run: () => void): void {
+      const timer = setTimeout(() => {
+        timers.delete(timer)
+        run()
+      }, delayMs)
+      timers.add(timer)
+    },
+    clearAll(): void {
+      for (const timer of timers) {
+        clearTimeout(timer)
+      }
+      timers.clear()
+    }
+  }
+}
+
+/**
+ * 挂载 session 级 m3u8 请求监听，返回注销函数。
+ * 注意：onBeforeRequest 注册在 session 级（不是窗口级），窗口销毁不会移除它，
+ * 必须显式传入 null 注销，否则每次解析都会累积一个持有闭包的监听器。
+ */
+function attachM3u8Listener(session: Session, onUrl: (url: string) => void): () => void {
+  try {
+    session.webRequest.onBeforeRequest({ urls: ['*://*/*.m3u8*'] }, (details, callback) => {
+      onUrl(details.url)
+      callback({ cancel: false })
+    })
+  } catch {
+    // 某些 session 配置下 webRequest 不可用
+    return (): void => {}
+  }
+  return (): void => {
+    try {
+      session.webRequest.onBeforeRequest(null)
+    } catch {
+      // 注销失败不影响结果，窗口销毁后监听器也不会再被触发
+    }
+  }
+}
+
+/** 提取浏览器 session 中的 Cookie（失败时降级为空数组） */
+async function extractSessionCookies(
+  session: Session
+): Promise<{ domain: string; name: string; value: string }[]> {
+  try {
+    const allCookies = await session.cookies.get({})
+    if (allCookies.length === 0) {
+      return []
+    }
+    return allCookies.map((c) => ({
+      domain: c.domain || '',
+      name: c.name,
+      value: c.value
+    }))
+  } catch {
+    return []
+  }
+}
+
+/** 读取窗口标题（窗口已销毁时兜底为“未知标题”） */
+function readWindowTitle(win: BrowserWindow): string {
+  try {
+    return win.webContents?.getTitle?.() || '未知标题'
+  } catch {
+    return '未知标题'
+  }
+}
+
+/** 超时提示：带上页面标题与可操作建议 */
+function buildTimeoutMessage(title: string): string {
+  return `未能从页面 "${title}" 中提取到 m3u8 地址（超时）。\n` +
+    '该网站可能使用了更强的反爬保护，建议：\n' +
+    '1. 在浏览器中打开页面，按 F12 → Network → 筛选 m3u8 → 复制地址\n' +
+    '2. 尝试使用移动端 User-Agent 或将链接粘贴到第三方下载工具'
+}
+
+/** 反爬验证页提示：说明验证脚本为何没通过，并给出下一步 */
+function buildChallengeMessage(title: string): string {
+  return `页面停留在反爬验证页（"${title}"），未能提取到 m3u8 地址。\n` +
+    '该站点的验证脚本未能在等待时间内通过，建议：\n' +
+    '1. 再点一次「解析」：验证状态已缓存在解析专用会话中，后续尝试通常能直接进入播放页\n' +
+    '2. 在浏览器中打开该页面，按 F12 → Network → 筛选 m3u8 → 复制地址粘贴到输入框'
 }
 
 /**
@@ -116,50 +254,10 @@ export async function fetchPageM3u8ViaBrowser(pageUrl: string): Promise<PageFetc
 function fetchPageOnce(pageUrl: string): Promise<PageFetchResult> {
   return new Promise((resolve, reject) => {
     const m3u8Urls: string[] = []
-    const timers = new Set<ReturnType<typeof setTimeout>>()
     let resolved = false
-
-    const bounds = onScreenBounds()
-    const win = new BrowserWindow({
-      show: false,
-      ...bounds,
-      // 置顶 + 全透明：不会被用户的其他窗口遮挡（遮挡会让页面变成 hidden），视觉上又不可见
-      alwaysOnTop: true,
-      opacity: 0,
-      webPreferences: {
-        sandbox: true,
-        contextIsolation: true,
-        nodeIntegration: false,
-        // 允许加载外部资源（图片、脚本）
-        images: true,
-        javascript: true,
-        // 窗口不在前景时也不节流定时器/动画，否则验证脚本与播放器停在原地
-        backgroundThrottling: false,
-        // 专用持久化会话：验证通行 Cookie 跨窗口、跨启动复用
-        partition: FETCH_PARTITION
-      }
-    })
-
-    // 不在任务栏显示
-    win.setSkipTaskbar(true)
-    // 播放页可能带声音，静音避免干扰用户
-    win.webContents.setAudioMuted(true)
-    // 拦截弹窗广告，避免验证过程中被新窗口打断
-    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-
+    const timers = createTimerRegistry()
+    const win = createFetchWindow()
     const browserSession = win.webContents.session
-
-    // UA 必须会话级统一：loadURL 的 userAgent 只作用于主文档，
-    // 子框架与子资源会退回会话默认 UA，两套 UA 并存会被反爬直接判定为机器人
-    browserSession.setUserAgent(DEFAULT_UA, 'zh-CN,zh;q=0.9,en;q=0.8')
-
-    // 真正 show 出来（构造时已设为全透明，showInactive 不抢焦点）：页面 visibilityState 变成 visible，
-    // Cloudflare 等验证脚本才会开始执行；再让鼠标穿透，用户既看不见窗口也不会被它挡住点击。
-    // Linux 不支持鼠标穿透，透明窗口会盖住屏幕左上角并吞掉点击，因此那里保持窗口隐藏。
-    if (process.platform !== 'linux') {
-      win.showInactive()
-      win.setIgnoreMouseEvents(true, { forward: true })
-    }
 
     const collectUrl = (url: string): void => {
       if (!m3u8Urls.includes(url)) {
@@ -167,70 +265,14 @@ function fetchPageOnce(pageUrl: string): Promise<PageFetchResult> {
       }
     }
 
-    // ─── Intercept network requests for m3u8 URLs ───
-    // 注意：onBeforeRequest 注册在 session 级（不是窗口级），窗口销毁不会移除它，
-    // 必须由 cleanup() 显式传入 null 注销，否则每次解析都会累积一个持有闭包的监听器。
-    const m3u8Filter = { urls: ['*://*/*.m3u8*'] }
-    let listenerAttached = false
-    try {
-      browserSession.webRequest.onBeforeRequest(m3u8Filter, (details, callback) => {
-        collectUrl(details.url)
-        callback({ cancel: false })
-      })
-      listenerAttached = true
-    } catch {
-      // 某些 session 配置下 webRequest 不可用
-    }
-
-    /** 注册一个受 cleanup() 统一管理的定时器 */
-    const later = (delayMs: number, run: () => void): void => {
-      const timer = setTimeout(() => {
-        timers.delete(timer)
-        run()
-      }, delayMs)
-      timers.add(timer)
-    }
+    const detachM3u8Listener = attachM3u8Listener(browserSession, collectUrl)
 
     /** 唯一收尾出口：清定时器、注销请求监听、销毁窗口（幂等） */
     const cleanup = (): void => {
-      for (const timer of timers) {
-        clearTimeout(timer)
-      }
-      timers.clear()
-      if (listenerAttached) {
-        try {
-          browserSession.webRequest.onBeforeRequest(null)
-        } catch {
-          // 注销失败不影响结果，窗口销毁后监听器也不会再被触发
-        }
-        listenerAttached = false
-      }
+      timers.clearAll()
+      detachM3u8Listener()
       if (!win.isDestroyed()) {
         try { win.destroy() } catch { /* ignore */ }
-      }
-    }
-
-    /** 提取浏览器 session 中的 Cookie（失败时降级为空数组） */
-    const extractCookies = async (): Promise<{ domain: string; name: string; value: string }[]> => {
-      try {
-        const allCookies = await browserSession.cookies.get({})
-        if (allCookies.length === 0) { return [] }
-        return allCookies.map((c) => ({
-          domain: c.domain || '',
-          name: c.name,
-          value: c.value
-        }))
-      } catch {
-        return []
-      }
-    }
-
-    const getTitle = (): string => {
-      try {
-        return win.webContents?.getTitle?.() || '未知标题'
-      } catch {
-        // 窗口已销毁时的兜底
-        return '未知标题'
       }
     }
 
@@ -238,8 +280,8 @@ function fetchPageOnce(pageUrl: string): Promise<PageFetchResult> {
     const succeed = async (): Promise<void> => {
       if (resolved) { return }
       resolved = true
-      const title = getTitle()
-      const cookies = await extractCookies()
+      const title = readWindowTitle(win)
+      const cookies = await extractSessionCookies(browserSession)
       cleanup()
       resolve({
         m3u8Urls: [...new Set(m3u8Urls)],
@@ -257,26 +299,12 @@ function fetchPageOnce(pageUrl: string): Promise<PageFetchResult> {
       reject(fetchError(message, retryable))
     }
 
-    /** 超时提示：带上页面标题与可操作建议 */
-    const timeoutMessage = (title: string): string =>
-      `未能从页面 "${title}" 中提取到 m3u8 地址（超时）。\n` +
-      '该网站可能使用了更强的反爬保护，建议：\n' +
-      '1. 在浏览器中打开页面，按 F12 → Network → 筛选 m3u8 → 复制地址\n' +
-      '2. 尝试使用移动端 User-Agent 或将链接粘贴到第三方下载工具'
-
-    /** 反爬验证页提示：说明验证脚本为何没通过，并给出下一步 */
-    const challengeMessage = (title: string): string =>
-      `页面停留在反爬验证页（"${title}"），未能提取到 m3u8 地址。\n` +
-      '该站点的验证脚本未能在等待时间内通过，建议：\n' +
-      '1. 再点一次「解析」：验证状态已缓存在解析专用会话中，后续尝试通常能直接进入播放页\n' +
-      '2. 在浏览器中打开该页面，按 F12 → Network → 筛选 m3u8 → 复制地址粘贴到输入框'
-
     // ─── 本次尝试的总超时 ───
-    later(ATTEMPT_TIMEOUT_MS, () => {
+    timers.later(ATTEMPT_TIMEOUT_MS, () => {
       if (resolved) { return }
       if (m3u8Urls.length === 0) {
-        const title = getTitle()
-        fail(isChallengeTitle(title) ? challengeMessage(title) : timeoutMessage(title), true)
+        const title = readWindowTitle(win)
+        fail(isChallengeTitle(title) ? buildChallengeMessage(title) : buildTimeoutMessage(title), true)
         return
       }
       void succeed()
@@ -287,11 +315,11 @@ function fetchPageOnce(pageUrl: string): Promise<PageFetchResult> {
     const scheduleChallengeCheck = (): void => {
       if (challengeCheckScheduled || resolved) { return }
       challengeCheckScheduled = true
-      later(CHALLENGE_TIMEOUT_MS, () => {
+      timers.later(CHALLENGE_TIMEOUT_MS, () => {
         if (resolved || m3u8Urls.length > 0) { return }
-        const title = getTitle()
+        const title = readWindowTitle(win)
         if (isChallengeTitle(title)) {
-          fail(challengeMessage(title), true)
+          fail(buildChallengeMessage(title), true)
         }
       })
     }
@@ -302,14 +330,14 @@ function fetchPageOnce(pageUrl: string): Promise<PageFetchResult> {
       if (resolved) { return }
       // 验证页不安排收尾，等它自行跳转到真实页面（跳转后会再次触发本事件）；
       // 已抓到地址时不再按验证页处理，避免无谓地拖到总超时
-      if (m3u8Urls.length === 0 && isChallengeTitle(getTitle())) {
+      if (m3u8Urls.length === 0 && isChallengeTitle(readWindowTitle(win))) {
         scheduleChallengeCheck()
         return
       }
       // 等延迟脚本把播放器跑起来；抓到地址后再多等一会儿收集同批请求
-      later(SETTLE_MS, () => {
+      timers.later(SETTLE_MS, () => {
         if (resolved || m3u8Urls.length === 0) { return }
-        later(EXTRA_WAIT_MS, () => {
+        timers.later(EXTRA_WAIT_MS, () => {
           void succeed()
         })
       })
@@ -318,7 +346,7 @@ function fetchPageOnce(pageUrl: string): Promise<PageFetchResult> {
     // 标题在页面脚本执行后才变成验证页的情况（did-finish-load 时标题可能还是空）
     win.webContents.on('page-title-updated', () => {
       if (resolved || m3u8Urls.length > 0) { return }
-      if (isChallengeTitle(getTitle())) {
+      if (isChallengeTitle(readWindowTitle(win))) {
         scheduleChallengeCheck()
       }
     })

@@ -1,9 +1,9 @@
 // 格式转换 ffmpeg 处理（视频容器互转 + 音频格式互转）
-import * as fs from 'fs'
 import type { ProgressCallback } from './ffmpeg-shared'
 import { resetCancelled } from './ffmpeg-shared'
 import { runFfmpeg } from './ffmpeg-runner'
 import { runBatch } from './batch-runner'
+import { assertInputFileExists } from './fs-utils'
 import { AUDIO_EXTENSIONS } from '@shared/mediaExt'
 import type { BatchResult } from '@shared/batch'
 
@@ -55,9 +55,7 @@ function buildArgs(opts: ConvertOptions): string[] {
  * 对单个文件执行格式转换
  */
 export async function convertFormat(opts: ConvertOptions): Promise<boolean> {
-  if (!fs.existsSync(opts.input)) {
-    throw new Error(`输入文件不存在: ${opts.input}`)
-  }
+  assertInputFileExists(opts.input)
 
   resetCancelled()
 

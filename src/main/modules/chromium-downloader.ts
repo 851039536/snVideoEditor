@@ -47,6 +47,18 @@ interface SegmentInfo {
   duration: number
 }
 
+/** 分片下载阶段的累计统计（供进度上报与瞬时速率计算） */
+interface SegmentDownloadStats {
+  completed: number
+  /** 本次会话实际新下载的分片数（不含缓存命中，避免稀释均值） */
+  downloadedCount: number
+  /** 累计下载字节（用于剩余体积估算） */
+  totalDownloadedBytes: number
+  lastReportTime: number
+  /** 滑动窗口采样：最近 SPEED_WINDOW_MS 内完成的分片字节数 */
+  speedSamples: { time: number; bytes: number }[]
+}
+
 // ─── 常量 ────────────────────────────────────────────────────────────────────
 
 /** 最大并发下载数 */
@@ -118,6 +130,161 @@ async function chromiumFetch(
   return { body: Buffer.from(arrayBuffer), status: resp.status }
 }
 
+/** 下载单个分片（3 次重试，线性退避）；取消时提前返回 */
+async function downloadSegmentWithRetry(
+  seg: SegmentInfo,
+  opts: ChromiumDownloadOptions,
+  isAborted: () => boolean,
+  stats: SegmentDownloadStats
+): Promise<void> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (isAborted()) { return }
+    try {
+      const resp = await chromiumFetch(seg.url, opts.abortSignal, opts.headers)
+      // 原子写入：先写 .tmp 再 rename，崩溃时留下 .tmp（续传扫描会跳过）
+      // 而非截断的 .ts 被误判为已完成
+      const tmpPath = `${seg.localPath}.tmp`
+      await fs.promises.writeFile(tmpPath, resp.body)
+      await fs.promises.rename(tmpPath, seg.localPath)
+      stats.totalDownloadedBytes += resp.body.length
+      stats.speedSamples.push({ time: Date.now(), bytes: resp.body.length })
+      stats.downloadedCount++
+      return // 成功
+    } catch (e) {
+      if (isAborted()) { return }
+      if (attempt < 2) {
+        // 重试前等待（1s、2s）
+        await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)))
+        if (isAborted()) { return }
+      } else {
+        throw e // 重试耗尽
+      }
+    }
+  }
+}
+
+/** 预扫描缓存目录已有分片，清理崩溃残留的 .tmp，返回已存在分片路径集合 */
+function scanExistingSegments(workDir: string): Set<string> {
+  const existingFiles = new Set<string>()
+  try {
+    for (const name of fs.readdirSync(workDir)) {
+      // 清理崩溃残留的 .tmp 文件（原子写入遗留）
+      if (name.endsWith('.tmp')) {
+        try { fs.unlinkSync(path.join(workDir, name)) } catch { /* ignore */ }
+        continue
+      }
+      existingFiles.add(path.join(workDir, name))
+    }
+  } catch { /* ignore */ }
+  return existingFiles
+}
+
+/** 按当前统计上报分片下载进度（分片阶段占 10%–85%，节流 300ms） */
+function reportDownloadProgress(
+  stats: SegmentDownloadStats,
+  total: number,
+  onProgress: ChromiumDownloadOptions['onProgress']
+): void {
+  if (!onProgress) { return }
+  const now = Date.now()
+  if (now - stats.lastReportTime <= 300) { return }
+
+  const segPercent = Math.round((stats.completed / total) * 75) + 10
+  // 瞬时速率：只统计最近 SPEED_WINDOW_MS 内完成的分片，
+  // 窗口时长取「现在 - 最旧样本」，下限 1s 避免单样本突发虚高
+  while (stats.speedSamples.length > 0 && now - stats.speedSamples[0].time > SPEED_WINDOW_MS) {
+    stats.speedSamples.shift()
+  }
+  const windowBytes = stats.speedSamples.reduce((sum, s) => sum + s.bytes, 0)
+  const windowSec = Math.max(
+    (now - (stats.speedSamples.length > 0 ? stats.speedSamples[0].time : now)) / 1000,
+    1
+  )
+  const rateBytesPerSec = windowBytes / windowSec
+  // 平均分片体积只用实际下载的分片计算（续传时缓存命中不计入）
+  const avgSegmentBytes = stats.downloadedCount > 0
+    ? stats.totalDownloadedBytes / stats.downloadedCount
+    : 0
+  const remaining = total - stats.completed
+  const etaSec = rateBytesPerSec > 0
+    ? Math.round((remaining * avgSegmentBytes) / rateBytesPerSec)
+    : 0
+
+  onProgress({
+    percent: Math.min(segPercent, 99),
+    speed: formatSpeed(rateBytesPerSec),
+    etaSeconds: etaSec > 0 ? etaSec : undefined,
+    phase: 'download'
+  })
+  stats.lastReportTime = now
+}
+
+/** 并发下载全部分片（跳过已缓存分片以支持续传），每完成一片上报一次进度 */
+async function downloadAllSegments(
+  segments: SegmentInfo[],
+  opts: ChromiumDownloadOptions,
+  workDir: string,
+  isAborted: () => boolean
+): Promise<void> {
+  const total = segments.length
+  const stats: SegmentDownloadStats = {
+    completed: 0,
+    downloadedCount: 0,
+    totalDownloadedBytes: 0,
+    lastReportTime: Date.now(),
+    speedSamples: []
+  }
+  const existingFiles = scanExistingSegments(workDir)
+
+  // 并发工作池（索引指针避免 O(n²) shift）
+  let queuePtr = 0
+  async function worker(): Promise<void> {
+    while (queuePtr < total && !isAborted()) {
+      const seg = segments[queuePtr++]
+
+      // 跳过已下载的分片（断点续传）
+      if (existingFiles.has(seg.localPath)) {
+        stats.completed++
+        continue
+      }
+
+      await downloadSegmentWithRetry(seg, opts, isAborted, stats)
+      stats.completed++
+      reportDownloadProgress(stats, total, opts.onProgress)
+    }
+  }
+
+  const concurrency = Math.min(MAX_CONCURRENT, total)
+  const workers: Promise<void>[] = []
+  for (let i = 0; i < concurrency; i++) {
+    workers.push(worker())
+  }
+  await Promise.all(workers)
+}
+
+/** 生成本地 m3u8 播放列表（含真实时长），返回路径与总时长（秒） */
+async function writeLocalPlaylist(
+  workDir: string,
+  segments: SegmentInfo[]
+): Promise<{ localM3u8Path: string; totalDurationSec: number }> {
+  const localM3u8Path = path.join(workDir, 'local.m3u8')
+  const maxDuration = Math.ceil(Math.max(...segments.map((s) => s.duration), 10))
+  // 总时长 = 各分片 #EXTINF 之和：合并进度直接用它，无需等待 ffmpeg 的 Duration 行
+  const totalDurationSec = segments.reduce((sum, seg) => sum + seg.duration, 0)
+  const localLines: string[] = [
+    '#EXTM3U',
+    '#EXT-X-VERSION:3',
+    `#EXT-X-TARGETDURATION:${maxDuration}`
+  ]
+  for (const seg of segments) {
+    localLines.push(`#EXTINF:${seg.duration.toFixed(3)},`)
+    localLines.push(seg.localPath.replace(/\\/g, '/'))
+  }
+  localLines.push('#EXT-X-ENDLIST')
+  await fs.promises.writeFile(localM3u8Path, localLines.join('\n'), 'utf-8')
+  return { localM3u8Path, totalDurationSec }
+}
+
 // ─── 主流程：Chromium 下载分片 → ffmpeg 本地转码 ─────────────────────────────
 
 export async function downloadViaChromium(
@@ -173,112 +340,7 @@ export async function downloadViaChromium(
       duration: s.duration
     }))
 
-    const total = segments.length
-    let completed = 0
-    let downloadedCount = 0 // 本次会话实际新下载的分片数（不含缓存命中，避免稀释均值）
-    let totalDownloadedBytes = 0  // 累计字节（用于剩余体积估算）
-    let lastReportTime = Date.now()
-    // 滑动窗口采样：最近 SPEED_WINDOW_MS 内完成的分片字节数，用于瞬时速率
-    const speedSamples: { time: number; bytes: number }[] = []
-
-    // 下载单个分片（3 次重试，线性退避）
-    const downloadSegmentWithRetry = async (seg: SegmentInfo): Promise<void> => {
-      for (let attempt = 0; attempt < 3; attempt++) {
-        if (isAborted()) { return }
-        try {
-          const resp = await chromiumFetch(seg.url, signal, opts.headers)
-          // 原子写入：先写 .tmp 再 rename，崩溃时留下 .tmp（续传扫描会跳过）
-          // 而非截断的 .ts 被误判为已完成
-          const tmpPath = `${seg.localPath}.tmp`
-          await fs.promises.writeFile(tmpPath, resp.body)
-          await fs.promises.rename(tmpPath, seg.localPath)
-          totalDownloadedBytes += resp.body.length
-          speedSamples.push({ time: Date.now(), bytes: resp.body.length })
-          downloadedCount++
-          return // 成功
-        } catch (e) {
-          if (isAborted()) { return }
-          if (attempt < 2) {
-            // 重试前等待（1s、2s）
-            await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)))
-            if (isAborted()) { return }
-          } else {
-            throw e // 重试耗尽
-          }
-        }
-      }
-    }
-
-    // 预扫描已有分片以支持续传（一次 readdirSync 代替 N 次 existsSync）
-    const existingFiles = new Set<string>()
-    try {
-      for (const name of fs.readdirSync(workDir)) {
-        // 清理崩溃残留的 .tmp 文件（原子写入遗留）
-        if (name.endsWith('.tmp')) {
-          try { fs.unlinkSync(path.join(workDir, name)) } catch { /* ignore */ }
-          continue
-        }
-        existingFiles.add(path.join(workDir, name))
-      }
-    } catch { /* ignore */ }
-
-    // 并发工作池（索引指针避免 O(n²) shift）
-    let queuePtr = 0
-    const workers: Promise<void>[] = []
-
-    async function worker(): Promise<void> {
-      while (queuePtr < total && !isAborted()) {
-        const seg = segments[queuePtr++]
-
-        // 跳过已下载的分片（断点续传）
-        if (existingFiles.has(seg.localPath)) {
-          completed++
-          continue
-        }
-
-        await downloadSegmentWithRetry(seg)
-        completed++
-
-        // 上报进度（分片下载占 10%–85%）
-        const now = Date.now()
-        if (now - lastReportTime > 300 && opts.onProgress) {
-          const segPercent = Math.round((completed / total) * 75) + 10
-          // 瞬时速率：只统计最近 SPEED_WINDOW_MS 内完成的分片，
-          // 窗口时长取「现在 - 最旧样本」，下限 1s 避免单样本突发虚高
-          while (speedSamples.length > 0 && now - speedSamples[0].time > SPEED_WINDOW_MS) {
-            speedSamples.shift()
-          }
-          const windowBytes = speedSamples.reduce((sum, s) => sum + s.bytes, 0)
-          const windowSec = Math.max(
-            (now - (speedSamples.length > 0 ? speedSamples[0].time : now)) / 1000,
-            1
-          )
-          const rateBytesPerSec = windowBytes / windowSec
-          // 平均分片体积只用实际下载的分片计算（续传时缓存命中不计入）
-          const avgSegmentBytes = downloadedCount > 0
-            ? totalDownloadedBytes / downloadedCount
-            : 0
-          const remaining = total - completed
-          const etaSec = rateBytesPerSec > 0
-            ? Math.round((remaining * avgSegmentBytes) / rateBytesPerSec)
-            : 0
-          opts.onProgress({
-            percent: Math.min(segPercent, 99),
-            speed: formatSpeed(rateBytesPerSec),
-            etaSeconds: etaSec > 0 ? etaSec : undefined,
-            phase: 'download'
-          })
-          lastReportTime = now
-        }
-      }
-    }
-
-    // 启动并发 worker
-    const concurrency = Math.min(MAX_CONCURRENT, total)
-    for (let i = 0; i < concurrency; i++) {
-      workers.push(worker())
-    }
-    await Promise.all(workers)
+    await downloadAllSegments(segments, opts, workDir, isAborted)
 
     if (isAborted()) {
       // 分片阶段取消：临时目录同样需要清理（持久缓存保留供续传）
@@ -287,21 +349,7 @@ export async function downloadViaChromium(
     }
 
     // ─── 阶段 3：生成本地 m3u8 播放列表（含真实时长） ───
-    const localM3u8Path = path.join(workDir, 'local.m3u8')
-    const maxDuration = Math.ceil(Math.max(...segments.map((s) => s.duration), 10))
-    // 总时长 = 各分片 #EXTINF 之和：合并进度直接用它，无需等待 ffmpeg 的 Duration 行
-    const totalDurationSec = segments.reduce((sum, seg) => sum + seg.duration, 0)
-    const localLines: string[] = [
-      '#EXTM3U',
-      '#EXT-X-VERSION:3',
-      `#EXT-X-TARGETDURATION:${maxDuration}`
-    ]
-    for (const seg of segments) {
-      localLines.push(`#EXTINF:${seg.duration.toFixed(3)},`)
-      localLines.push(seg.localPath.replace(/\\/g, '/'))
-    }
-    localLines.push('#EXT-X-ENDLIST')
-    await fs.promises.writeFile(localM3u8Path, localLines.join('\n'), 'utf-8')
+    const { localM3u8Path, totalDurationSec } = await writeLocalPlaylist(workDir, segments)
 
     if (opts.onProgress) {
       opts.onProgress({ percent: 88, speed: '合并中...', phase: 'merge' })

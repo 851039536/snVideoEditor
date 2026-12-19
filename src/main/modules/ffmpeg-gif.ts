@@ -1,11 +1,10 @@
 // GIF 转换 ffmpeg 处理（两遍调色板：palettegen → paletteuse）
 import * as path from 'path'
-import * as fs from 'fs'
 import type { ProgressCallback } from './ffmpeg-shared'
 import { resetCancelled } from './ffmpeg-shared'
 import { runFfmpeg } from './ffmpeg-runner'
 import { runBatch } from './batch-runner'
-import { disposePath } from './fs-utils'
+import { assertInputFileExists, disposePath } from './fs-utils'
 import type { BatchResult } from '@shared/batch'
 
 export interface GifOptions {
@@ -48,9 +47,7 @@ const QUALITY_PRESETS: Record<GifOptions['quality'], { statsMode: string; dither
  * 视频转 GIF：两遍调色板流程（palettegen → paletteuse）
  */
 export async function convertToGif(opts: GifOptions): Promise<boolean> {
-  if (!fs.existsSync(opts.input)) {
-    throw new Error(`输入文件不存在: ${opts.input}`)
-  }
+  assertInputFileExists(opts.input)
 
   resetCancelled()
 

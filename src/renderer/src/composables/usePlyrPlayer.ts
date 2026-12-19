@@ -329,15 +329,9 @@ export function usePlyrPlayer(deps: {
     }
   }
 
-  function initAndPlay(): void {
-    const el = deps.videoPlayer.value;
-    if (!el || !deps.videoSrc.value) {
-      return;
-    }
-
-    destroyPlayer();
-
-    player.value = new Plyr(el, {
+  /** 构造 Plyr 初始化配置（读取当前倍速、自动隐藏、音量与缩略图状态） */
+  function createPlyrOptions(): Plyr.Options {
+    return {
       controls: ['play-large', 'play', 'progress', 'current-time', 'mute', 'volume', 'settings', 'fullscreen'],
       settings: ['speed'],
       speed: { selected: currentSpeed.value, options: speedOptions },
@@ -352,42 +346,44 @@ export function usePlyrPlayer(deps: {
       previewThumbnails: deps.thumbnailData.value
         ? { enabled: true, src: deps.thumbnailData.value.vttUrl }
         : { enabled: false, src: '' }
-    });
+    };
+  }
 
-    currentPlayingPath.value = deps.currentFile.value?.path || '';
+  /** 绑定播放状态、倍速、控件显隐与错误等事件（A-B 循环与按需时间追踪也在其中） */
+  function bindPlayerEvents(): void {
+    const p = player.value;
+    if (!p) {
+      return;
+    }
 
-    deps.onInit();
-    renderLoopRange();
-    bindScrubListeners();
-
-    player.value.on('ratechange', (): void => {
+    p.on('ratechange', (): void => {
       if (player.value) {
         currentSpeed.value = player.value.speed;
       }
     });
 
-    player.value.on('volumechange', (): void => {
+    p.on('volumechange', (): void => {
       persistVolume();
     });
 
     // 始终注册 controlshidden 监听：用户可能在运行中切换 autoHideControls
-    player.value.on('controlshidden', (): void => {
+    p.on('controlshidden', (): void => {
       if (!autoHideControls.value && player.value) {
         player.value.toggleControls(true);
       }
     });
 
-    player.value.on('play', (): void => {
+    p.on('play', (): void => {
       deps.isPlaying.value = true;
     });
 
-    player.value.on('pause', (): void => {
+    p.on('pause', (): void => {
       deps.isPlaying.value = false;
       deps.onPause();
     });
 
     // A-B loop enforcement + 响应式时间追踪（仅截图弹窗打开时更新，避免高频无效渲染）
-    player.value.on('timeupdate', (): void => {
+    p.on('timeupdate', (): void => {
       if (deps.shouldTrackTime()) {
         reactiveCurrentTime.value = player.value?.currentTime || 0;
       }
@@ -398,20 +394,26 @@ export function usePlyrPlayer(deps: {
       }
     });
 
-    player.value.on('ended', (): void => {
+    p.on('ended', (): void => {
       deps.isPlaying.value = false;
       deps.onEnded();
     });
 
-    player.value.on('error', (): void => {
+    p.on('error', (): void => {
       deps.isPlaying.value = false;
       deps.onError();
     });
+  }
 
-    // Resume per-file playback position (once, on first canplay)
+  /** 首次 canplay 时恢复当前文件的播放进度（仅执行一次） */
+  function bindResumeOnce(): void {
+    const p = player.value;
+    if (!p) {
+      return;
+    }
     const savedTime = deps.getSavedTime();
     let didResume = false;
-    player.value.on('canplay', (): void => {
+    p.on('canplay', (): void => {
       if (didResume) {
         return;
       }
@@ -421,6 +423,24 @@ export function usePlyrPlayer(deps: {
         deps.onResume(savedTime);
       }
     });
+  }
+
+  function initAndPlay(): void {
+    const el = deps.videoPlayer.value;
+    if (!el || !deps.videoSrc.value) {
+      return;
+    }
+
+    destroyPlayer();
+
+    player.value = new Plyr(el, createPlyrOptions());
+    currentPlayingPath.value = deps.currentFile.value?.path || '';
+
+    deps.onInit();
+    renderLoopRange();
+    bindScrubListeners();
+    bindPlayerEvents();
+    bindResumeOnce();
 
     void player.value.play().catch((): void => {
       /* 忽略自动播放限制 */

@@ -1,13 +1,12 @@
 // 压缩编排：单遍/2-pass 编码、NVENC 三级回退与批量执行
 import * as path from 'path'
 import * as os from 'os'
-import * as fs from 'fs'
 import type { ProgressCallback } from './ffmpeg-shared'
 import { resetCancelled } from './ffmpeg-shared'
 import { isGpuCodec } from '@shared/codec'
 import { runFfmpeg } from './ffmpeg-runner'
 import { runBatch } from './batch-runner'
-import { disposePath } from './fs-utils'
+import { assertInputFileExists, disposePath } from './fs-utils'
 import { createLogger } from './logger'
 import { toMessage } from './errors'
 import { buildCompressArgs, type GpuPipelineMode } from './ffmpeg-compress-args'
@@ -114,11 +113,7 @@ const DRIVER_ERROR_PATTERN = /Driver does not support|minimum required/i
  * 取消返回 false；失败抛出带 stderr 摘要的错误（文案直接展示给用户）。
  */
 async function compressVideo(opts: CompressOptions): Promise<boolean> {
-  try {
-    await fs.promises.access(opts.input)
-  } catch {
-    throw new Error(`输入文件不存在: ${opts.input}`)
-  }
+  assertInputFileExists(opts.input)
 
   resetCancelled()
 

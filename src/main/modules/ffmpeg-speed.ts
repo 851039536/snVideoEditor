@@ -1,12 +1,11 @@
 // 视频变速 ffmpeg 滤镜处理（setpts + atempo 链）与批量变速合并编排
 
 import * as path from 'path'
-import * as fs from 'fs'
 
 import { isCancelled, resetCancelled, type ProgressCallback } from './ffmpeg-shared'
 import { runFfmpeg } from './ffmpeg-runner'
 import { getTempClipsDir } from './temp-paths'
-import { disposePath } from './fs-utils'
+import { assertInputFileExists, disposePath } from './fs-utils'
 import { splitVideo, mergeVideos } from './ffmpeg-split-merge'
 
 // ─── 接口定义 ─────────────────────────────────────────────────────────────────
@@ -55,9 +54,7 @@ function buildAtempoChain(speed: number): string {
 // ─── changeSpeed ──────────────────────────────────────────────────────────────
 
 export async function changeSpeed(opts: SpeedChangeOptions): Promise<boolean> {
-  if (!fs.existsSync(opts.input)) {
-    throw new Error(`输入文件不存在: ${opts.input}`)
-  }
+  assertInputFileExists(opts.input)
   if (opts.speed <= 0) {
     throw new Error('速度倍率必须大于 0')
   }
