@@ -48,7 +48,7 @@ export interface PreviewTtsOptions {
 }
 
 /** 预设中文语音列表 */
-export const TTS_VOICE_PRESETS: TtsVoicePreset[] = [
+const TTS_VOICE_PRESETS: TtsVoicePreset[] = [
   // 女声
   { id: 'zh-CN-XiaoxiaoNeural', label: '晓晓 (女声·自然)', gender: '女', style: '自然风格，适合小说朗读' },
   { id: 'zh-CN-XiaoyiNeural', label: '晓伊 (女声·温柔)', gender: '女', style: '温柔风格' },
@@ -102,7 +102,7 @@ const MARKDOWN_EXTENSIONS = ['md', 'markdown']
 /**
  * 清洗 Markdown 格式标记，保留纯文本内容
  */
-export function cleanMarkdown(text: string): string {
+function cleanMarkdown(text: string): string {
   const lines: string[] = []
 
   for (let line of text.split('\n')) {

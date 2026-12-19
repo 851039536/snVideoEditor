@@ -111,7 +111,6 @@ function resolveFfmpegPath(): string {
     pkgName: 'ffmpeg-static',
     exeName: 'ffmpeg',
     loadPkgPath: (): string | null => {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
       const p = require('ffmpeg-static')
       return typeof p === 'string' ? p : null
     },
@@ -126,7 +125,6 @@ function resolveFfprobePath(): string {
     pkgName: 'ffprobe-static',
     exeName: 'ffprobe',
     loadPkgPath: (): string | null => {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
       const p = require('ffprobe-static')
       return typeof p?.path === 'string' ? p.path : null
     },

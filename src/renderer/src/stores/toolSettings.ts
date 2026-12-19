@@ -36,7 +36,7 @@ const PLAYER_SPEED_MIN = 0.25
 const PLAYER_SPEED_MAX = 4
 
 /** 色彩参数默认值（无调整） */
-export const DEFAULT_COLOR_PARAMS: ColorParams = {
+const DEFAULT_COLOR_PARAMS: ColorParams = {
   brightness: 0,
   contrast: 100,
   saturation: 100,

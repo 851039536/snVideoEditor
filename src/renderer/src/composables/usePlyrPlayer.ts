@@ -3,7 +3,6 @@
  * 拖动暂停、断点续播信号，并暴露播放操作原语供工具栏与快捷键复用。
  */
 import { ref, shallowRef, watch, toRef, type Ref } from 'vue';
-// @ts-ignore - Plyr ESM default export
 import Plyr from 'plyr';
 import 'plyr/dist/plyr.css';
 import { useToolSettingsStore } from '@/stores/toolSettings';
@@ -36,7 +35,6 @@ export function usePlyrPlayer(deps: {
   getSavedTime: () => number;
 }) {
   // Plyr instance (shallowRef to avoid deep reactive proxy overhead)
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const player = shallowRef<any>(null);
   // Path of the file the current player instance is actually playing (persistence key)
   const currentPlayingPath = ref('');

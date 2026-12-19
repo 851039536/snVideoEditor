@@ -91,7 +91,7 @@ export function wrapPreviewOperation<TOpts extends object>(
  * 中止当前持锁操作：用户点取消与租期到期共用同一套分发逻辑。
  * 注意必须在锁仍被持有时调用（取消分发依赖 getActiveOperationType()）。
  */
-export function abortActiveOperation(): void {
+function abortActiveOperation(): void {
   const activeType = getActiveOperationType();
   if (activeType === 'crypto') {
     cancelCryptoOperation();

@@ -28,7 +28,7 @@ export const VIDEO_EXTENSIONS_DOTTED: readonly string[] = dotted(VIDEO_EXTENSION
 export const AUDIO_EXTENSIONS_DOTTED: readonly string[] = dotted(AUDIO_EXTENSIONS)
 
 /** 带点前缀的文本扩展名列表（同上） */
-export const TEXT_EXTENSIONS_DOTTED: readonly string[] = dotted(TEXT_EXTENSIONS)
+const TEXT_EXTENSIONS_DOTTED: readonly string[] = dotted(TEXT_EXTENSIONS)
 
 /** 带点前缀的播放器可接受列表（视频 + 加密文件，与主进程 PLAYER_FILTERS 对齐） */
 export const PLAYER_EXTENSIONS_DOTTED: readonly string[] = [

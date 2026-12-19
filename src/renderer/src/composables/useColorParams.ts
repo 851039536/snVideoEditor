@@ -13,7 +13,7 @@ const DEFAULT_PARAMS: ColorParams = {
 }
 
 /** 内置预设列表 */
-export const COLOR_PRESETS: ColorPreset[] = [
+const COLOR_PRESETS: ColorPreset[] = [
   { name: '原始', params: { ...DEFAULT_PARAMS } },
   { name: '暖色调', params: { brightness: 5, contrast: 105, saturation: 110, temperature: 40 } },
   { name: '冷色调', params: { brightness: 0, contrast: 105, saturation: 95, temperature: -40 } },

@@ -30,7 +30,7 @@ export async function confirmIfDownloadDuplicate(fileName: string): Promise<bool
  * 批量查重：一次性检查多个文件名，返回其中命中下载历史的重复项列表。
  * 用于批量入队前汇总确认，避免逐条弹窗。
  */
-export async function findDownloadDuplicates(fileNames: string[]): Promise<string[]> {
+async function findDownloadDuplicates(fileNames: string[]): Promise<string[]> {
   const duplicates: string[] = [];
   for (const name of fileNames) {
     const dup = await window.electronAPI.checkDownloadDuplicate(name);

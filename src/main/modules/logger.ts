@@ -32,7 +32,7 @@ let currentBytes = 0
 let writeBlockedUntil = 0
 
 /** 取日志文件绝对路径（首次调用时创建目录并读取现有大小） */
-export function getLogFilePath(): string {
+function getLogFilePath(): string {
   if (logFilePath) {
     return logFilePath
   }

@@ -8,8 +8,8 @@ import type { CompressFileRequest } from '../../../preload/index'
 /** 目标体积下限保护：低于该视频码率会明显糊，直接抬到 50k */
 const MIN_VIDEO_KBPS = 50
 
-export const X264_CRF_MAX = 51
-export const VP9_CRF_MAX = 63
+const X264_CRF_MAX = 51
+const VP9_CRF_MAX = 63
 
 /** 音频码率字符串（如 '32k'）→ kbps；无法解析时按默认 32k 处理 */
 function audioBitrateKbps(audioBitrate: string): number {
@@ -26,7 +26,7 @@ export function parseTargetSizeMB(raw: string): number {
  * 按目标体积反算视频码率（kbps）：总码率 = MB × 8192 ÷ 时长，再减去音频码率。
  * 时长或目标非法时返回 0（调用方回退到原码率 / CRF 模式）。
  */
-export function targetBitrateKbps(targetSizeMB: string, durationSec: number, audioBitrate: string): number {
+function targetBitrateKbps(targetSizeMB: string, durationSec: number, audioBitrate: string): number {
   const targetMB = parseTargetSizeMB(targetSizeMB)
   if (targetMB <= 0 || durationSec <= 0) {
     return 0
@@ -37,7 +37,7 @@ export function targetBitrateKbps(targetSizeMB: string, durationSec: number, aud
 }
 
 /** 目标体积模式下按文件时长换算码率；未启用或时长未知时返回用户原本的码率 */
-export function resolveVideoBitrate(params: CompressPreset, durationSec: number): string {
+function resolveVideoBitrate(params: CompressPreset, durationSec: number): string {
   if (parseTargetSizeMB(params.targetSizeMB) <= 0) {
     return params.bitrate
   }
@@ -62,7 +62,7 @@ export function buildCompressPayload(snapshot: FileEntry[], params: CompressPres
 }
 
 /** 码率字符串 → kbps（支持 '4000k' / '4M'）；无法解析返回 0 */
-export function parseBitrateKbps(bitrate: string): number {
+function parseBitrateKbps(bitrate: string): number {
   const match = bitrate.match(/^(\d+(?:\.\d+)?)([kKmM]?)$/)
   if (!match) {
     return 0
@@ -72,7 +72,7 @@ export function parseBitrateKbps(bitrate: string): number {
 }
 
 /** CRF 每提高 6，x264 码率约减半：用指数模型做连续预估，替代离散查找表避免相邻档位同值 */
-export function estimateRatio(crf: number): number {
+function estimateRatio(crf: number): number {
   if (crf <= 18) {
     return 0.7
   }
@@ -80,7 +80,7 @@ export function estimateRatio(crf: number): number {
 }
 
 /** 编码器在同等画质下的体积系数（H.264 软编码为基准 1.0） */
-export function codecSizeFactor(codec: string): number {
+function codecSizeFactor(codec: string): number {
   if (isHevcCodec(codec)) {
     return 0.8
   }
@@ -96,7 +96,7 @@ export function crfMaxForCodec(codec: string): number {
 }
 
 /** 把当前 CRF 换算到 x264 的 0~51 尺度（VP9 用 0~63，两套尺度不能直接混用） */
-export function toX264CrfScale(codec: string, crf: number): number {
+function toX264CrfScale(codec: string, crf: number): number {
   return isVp9Codec(codec) ? (crf * X264_CRF_MAX) / VP9_CRF_MAX : crf
 }
 
@@ -119,7 +119,7 @@ export function crfTicks(crfMax: number): { value: number; label: string }[] {
 }
 
 /** 输出分辨率相对源视频的像素数占比（同 CRF 下码率与像素数近似成正比） */
-export function pixelAreaRatio(meta: VideoMeta, resolution: string): number {
+function pixelAreaRatio(meta: VideoMeta, resolution: string): number {
   const match = resolution.match(/^(\d+):(\d+)$/)
   if (!match || !meta.width || !meta.height) {
     return 1

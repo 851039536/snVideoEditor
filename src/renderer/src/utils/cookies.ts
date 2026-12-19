@@ -2,7 +2,7 @@
 import type { RawCookie } from '@/types/file';
 
 /** 判断 Cookie 域是否匹配 URL 主机名 */
-export function cookieDomainMatches(cookieDomain: string, hostname: string): boolean {
+function cookieDomainMatches(cookieDomain: string, hostname: string): boolean {
   // 归一化：去除前导点（如 ".surrit.com" → "surrit.com"）
   const d = cookieDomain.startsWith('.') ? cookieDomain.slice(1) : cookieDomain;
   if (hostname === d) {

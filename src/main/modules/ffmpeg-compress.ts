@@ -113,7 +113,7 @@ const DRIVER_ERROR_PATTERN = /Driver does not support|minimum required/i
  * 压缩单个视频文件。
  * 取消返回 false；失败抛出带 stderr 摘要的错误（文案直接展示给用户）。
  */
-export async function compressVideo(opts: CompressOptions): Promise<boolean> {
+async function compressVideo(opts: CompressOptions): Promise<boolean> {
   try {
     await fs.promises.access(opts.input)
   } catch {

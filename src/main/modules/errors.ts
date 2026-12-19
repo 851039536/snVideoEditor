@@ -42,8 +42,3 @@ export function toMessage(e: unknown): string {
   }
   return String(e)
 }
-
-/** 判断是否为指定 code 的 AppError（不传 code 时只判断类型） */
-export function isAppError(e: unknown, code?: AppErrorCode): e is AppError {
-  return e instanceof AppError && (code === undefined || e.code === code)
-}
