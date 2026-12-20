@@ -75,7 +75,9 @@ const canStart = computed((): boolean => {
 
 function estimateGifSize(entry: FileEntry): string {
   if (!entry.meta || !Number.isFinite(entry.meta.duration) || entry.meta.duration <= 0) { return '未知' }
-  const duration = enableTrim.value ? (trimEndSec.value - trimStartSec.value) : entry.meta.duration
+  // 截取范围只作用于列表首个文件，其余文件按完整时长估算
+  const isFirstFile = files.value[0]?.path === entry.path
+  const duration = enableTrim.value && isFirstFile ? (trimEndSec.value - trimStartSec.value) : entry.meta.duration
   if (!Number.isFinite(duration) || duration <= 0) { return '未知' }
   const w = computedWidth.value > 0 ? computedWidth.value : (entry.meta.width || FALLBACK_WIDTH)
   const h = (entry.meta.height && entry.meta.width > 0)
@@ -112,20 +114,23 @@ async function startConvert(): Promise<void> {
   progressStore.start('gif')
 
   try {
-    const startTime = enableTrim.value ? trimStartSec.value : undefined
-    const duration = enableTrim.value ? Math.max(0, trimEndSec.value - trimStartSec.value) : undefined
+    // 截取状态只绑定首个文件（其余文件没有裁剪 UI），不能广播给整批文件
+    const trimDuration = enableTrim.value ? Math.max(0, trimEndSec.value - trimStartSec.value) : undefined
     // 单/批量共用同一份参数构造，仅接口选择不同
-    const batchFiles = files.value.map((f) => ({
-      input: f.path,
-      output: f.outputPath,
-      fps: gif.fps,
-      width: computedWidth.value,
-      quality: gif.quality,
-      startTime,
-      duration,
-      loop: gif.loop,
-      speed: gif.speed
-    }))
+    const batchFiles = files.value.map((f, index) => {
+      const trimmed = enableTrim.value && index === 0
+      return {
+        input: f.path,
+        output: f.outputPath,
+        fps: gif.fps,
+        width: computedWidth.value,
+        quality: gif.quality,
+        startTime: trimmed ? trimStartSec.value : undefined,
+        duration: trimmed ? trimDuration : undefined,
+        loop: gif.loop,
+        speed: gif.speed
+      }
+    })
 
     let failedCount: number
     if (files.value.length === 1) {
@@ -184,6 +189,9 @@ onUnmounted(() => {
           :speed="gif.speed"
           @convert="startConvert"
         />
+        <p v-if="files.length > 1 && enableTrim" class="text-xs text-text-muted px-1">
+          截取范围仅对列表首个文件生效
+        </p>
 
         <!-- 文件列表 -->
         <div v-if="files.length > 0" class="glass-card overflow-hidden">

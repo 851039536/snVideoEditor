@@ -26,6 +26,13 @@ import { wrapOperation } from './operation';
  */
 const COMPRESS_LEASE_MS = 5 * 60 * 1000;
 
+/**
+ * GIF 租期（毫秒）：第一遍 palettegen 只输出单张图片，ffmpeg 不产生进度行，
+ * 这段静默期无法靠心跳续租；给足 10 分钟避免长视频在调色板阶段被误判失控。
+ * 第二遍合成阶段有进度事件，会按心跳自动续租。
+ */
+const GIF_LEASE_MS = 10 * 60 * 1000;
+
 /** 注册所有重编码类操作通道（共用全局操作锁） */
 export function registerEncodeHandlers(): void {
   wrapOperation<Pick<BatchCompressOptions, 'files'>>(
@@ -41,13 +48,14 @@ export function registerEncodeHandlers(): void {
       GifOptions,
       'input' | 'output' | 'fps' | 'width' | 'quality' | 'startTime' | 'duration' | 'loop' | 'speed'
     >
-  >('video:convertToGif', 'gif', 'gif', convertToGif);
+  >('video:convertToGif', 'gif', 'gif', convertToGif, GIF_LEASE_MS);
 
   wrapOperation<Pick<BatchGifOptions, 'files'>>(
     'video:batchConvertToGif',
     'gif',
     'gif',
-    batchConvertToGif
+    batchConvertToGif,
+    GIF_LEASE_MS
   );
 
   wrapOperation<

@@ -37,11 +37,27 @@ export interface BatchGifOptions {
   onProgress?: ProgressCallback
 }
 
-/** 质量档位 → 调色板统计模式与抖动算法（模块级常量，避免每次转换重建） */
+/**
+ * 质量档位 → 调色板统计模式与抖动算法（模块级常量，避免每次转换重建）
+ * high 用误差扩散 sierra2_4a + 全量统计（画质最好、体积较大）；
+ * medium/low 用有序抖动 bayer（体积小、速度快），low 的 pattern 颗粒更粗、文件最小。
+ */
 const QUALITY_PRESETS: Record<GifOptions['quality'], { statsMode: string; dither: string }> = {
-  high: { statsMode: 'diff', dither: 'bayer:bayer_scale=5' },
+  high: { statsMode: 'full', dither: 'sierra2_4a' },
   medium: { statsMode: 'diff', dither: 'bayer:bayer_scale=3' },
-  low: { statsMode: 'full', dither: 'sierra2_4a' }
+  low: { statsMode: 'diff', dither: 'bayer:bayer_scale=5' }
+}
+
+/** 构建输入裁剪参数：-ss/-t 置于 -i 之前按输入选项生效 */
+function buildTrimArgs(startTime?: number, duration?: number): string[] {
+  const args: string[] = []
+  if (startTime !== undefined && startTime > 0) {
+    args.push('-ss', String(startTime))
+  }
+  if (duration !== undefined && duration > 0) {
+    args.push('-t', String(duration))
+  }
+  return args
 }
 
 /**
@@ -57,19 +73,10 @@ export async function convertToGif(opts: GifOptions): Promise<boolean> {
   // 变速倍率（GIF 无音频，仅需视频 setpts）；输出时长 = 输入时长 / speed
   const speed = opts.speed && opts.speed > 0 ? opts.speed : 1
   const speedFilter = speed !== 1 ? `setpts=PTS/${speed},` : ''
+  const baseFilter = `${speedFilter}fps=${opts.fps},scale=${widthArg}:flags=lanczos`
+  const trimArgs = buildTrimArgs(opts.startTime, opts.duration)
 
   const palettePath = path.join(path.dirname(opts.output), `_gif_palette_${Date.now()}.png`)
-  const cleanupPalette = (): void => {
-    disposePath(palettePath)
-  }
-
-  const trimArgs: string[] = []
-  if (opts.startTime !== undefined && opts.startTime > 0) {
-    trimArgs.push('-ss', String(opts.startTime))
-  }
-  if (opts.duration !== undefined && opts.duration > 0) {
-    trimArgs.push('-t', String(opts.duration))
-  }
 
   opts.onProgress?.({
     percent: 5,
@@ -78,45 +85,46 @@ export async function convertToGif(opts: GifOptions): Promise<boolean> {
     speed: '生成调色板...'
   })
 
-  // 第一遍：生成调色板（setpts 先于 fps，保证帧采样基于变速后时间轴）
-  const paletteResult = await runFfmpeg({
-    args: [
-      ...trimArgs,
-      '-i', opts.input,
-      '-vf', `${speedFilter}fps=${opts.fps},scale=${widthArg}:flags=lanczos,palettegen=stats_mode=${q.statsMode}`,
-      '-y',
-      palettePath
-    ],
-    reportProgress: false,
-    emitDone: false
-  })
+  try {
+    // 第一遍：生成调色板（setpts 先于 fps，保证帧采样基于变速后时间轴）；
+    // -update 1 明确单图输出，避免新版 ffmpeg 对无序列模式的图片文件名报错
+    const paletteResult = await runFfmpeg({
+      args: [
+        ...trimArgs,
+        '-i', opts.input,
+        '-vf', `${baseFilter},palettegen=stats_mode=${q.statsMode}`,
+        '-update', '1',
+        '-y',
+        palettePath
+      ],
+      reportProgress: false,
+      emitDone: false
+    })
 
-  if (!paletteResult.ok) {
-    cleanupPalette()
     if (paletteResult.cancelled) {
       return false
     }
-    throw new AppError(
-      `FFmpeg 调色板生成失败 (code: ${paletteResult.exitCode}): ${paletteResult.stderr.tail()}`,
-      { code: 'FFMPEG_FAILED' }
-    )
-  }
+    if (!paletteResult.ok) {
+      throw new AppError(
+        `FFmpeg 调色板生成失败 (code: ${paletteResult.exitCode}): ${paletteResult.stderr.tail()}`,
+        { code: 'FFMPEG_FAILED' }
+      )
+    }
 
-  opts.onProgress?.({
-    percent: 30,
-    currentFile: 1,
-    totalFiles: 1,
-    speed: '生成GIF...'
-  })
+    opts.onProgress?.({
+      percent: 30,
+      currentFile: 1,
+      totalFiles: 1,
+      speed: '生成GIF...'
+    })
 
-  try {
     // 第二遍：合成 GIF；进度映射到 30%~95%（尾部留给收尾）
     const result = await runFfmpeg({
       args: [
         ...trimArgs,
         '-i', opts.input,
         '-i', palettePath,
-        '-lavfi', `${speedFilter}fps=${opts.fps},scale=${widthArg}:flags=lanczos [x]; [x][1:v] paletteuse=dither=${q.dither}`,
+        '-lavfi', `${baseFilter} [x]; [x][1:v] paletteuse=dither=${q.dither}`,
         '-loop', String(opts.loop),
         '-y',
         opts.output
@@ -130,14 +138,17 @@ export async function convertToGif(opts: GifOptions): Promise<boolean> {
     })
 
     if (result.cancelled) {
+      // 取消时中断的 GIF 必然缺少尾帧/循环块，直接清理避免留下损坏文件
+      disposePath(opts.output)
       return false
     }
     if (!result.ok) {
+      disposePath(opts.output)
       throw new AppError(`FFmpeg GIF生成失败 (code: ${result.exitCode}): ${result.stderr.tail()}`, { code: 'FFMPEG_FAILED' })
     }
     return true
   } finally {
-    cleanupPalette()
+    disposePath(palettePath)
   }
 }
 
