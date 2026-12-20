@@ -313,7 +313,7 @@ onUnmounted(() => {
       </button>
     </div>
 
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <div class="page-grid">
       <!-- Left: File Area -->
       <div class="space-y-3">
         <FileDropZone @files-selected="addFiles" :accepted-extensions="PLAYER_EXTENSIONS_DOTTED" />

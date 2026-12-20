@@ -168,7 +168,7 @@ onUnmounted(() => {
       subtitle="将视频片段转换为高质量 GIF 动图，双通道调色板优化"
     />
 
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <div class="page-grid">
       <!-- 左侧：文件列表 -->
       <div class="space-y-3">
         <FileDropZone @files-selected="addFiles" />

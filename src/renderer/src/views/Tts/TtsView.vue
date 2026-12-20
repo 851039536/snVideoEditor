@@ -302,7 +302,7 @@ onUnmounted(() => {
       subtitle="使用 Microsoft Edge TTS 将文本转换为自然语音 MP3"
     />
 
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <div class="page-grid">
       <!-- Left: File Area -->
       <div class="space-y-3">
         <FileDropZone

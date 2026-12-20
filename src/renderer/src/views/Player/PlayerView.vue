@@ -696,7 +696,7 @@ onUnmounted(async (): Promise<void> => {
 </script>
 
 <template>
-  <div class="page-container">
+  <div class="page-container page-container--fluid">
     <!-- Header：页面级播放偏好与临时文件管理 -->
     <BasePageHeader path="/player" title="视频播放器" size="sm">
       <template #actions>
@@ -768,7 +768,7 @@ onUnmounted(async (): Promise<void> => {
     </div>
 
     <!-- Main Layout -->
-    <div class="player-layout grid grid-cols-1 lg:grid-cols-3 gap-4">
+    <div class="player-layout page-grid page-grid--aside">
       <!-- Left: Playlist -->
       <div class="player-sidebar lg:col-span-1">
         <PlaylistPanel

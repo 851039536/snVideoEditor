@@ -1,18 +1,29 @@
 // ============================================================
-// SideNav 侧边导航样式：折叠宽度、条目态与文字滑出动效
+// SideNav 侧边导航样式：折叠宽度、分组标题、浮层展开与文字滑出动效
 // Used by: components/SideNav.vue
 // ============================================================
 
 .side-nav {
-  /* 折叠/展开两档宽度：1rem = 14px，故为 175px / 56px */
-  --sidebar-w: 12.5rem;
-  --sidebar-w-collapsed: 4rem;
   width: var(--sidebar-w);
   transition: width var(--transition-normal);
 }
 
 .side-nav.nav-collapsed {
   width: var(--sidebar-w-collapsed);
+}
+
+/* 折叠态脱离文档流：悬停展开以浮层覆盖主内容，不推挤主内容重排 */
+.side-nav.nav-overlay {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  height: auto;
+  z-index: var(--z-overlay);
+}
+
+.side-nav.nav-overlay:not(.nav-collapsed) {
+  box-shadow: 4px 0 24px hsl(0 0% 0% / 0.35);
 }
 
 .nav-item {
@@ -22,6 +33,20 @@
 
 .nav-item.active {
   background: hsl(var(--primary) / 0.1);
+}
+
+/* 分组标题容器：折叠态收起高度，展开态恢复 */
+.nav-group-title-wrap {
+  height: 1.75rem;
+  padding: 0 0.75rem;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  transition: height var(--transition-normal);
+}
+
+.nav-collapsed .nav-group-title-wrap {
+  height: 0;
 }
 
 /* Text slide animation */
@@ -38,13 +63,15 @@
     margin-left var(--transition-normal);
 }
 
-/* Logo header text — smaller margin */
-.nav-logo .nav-text {
-  margin-left: 0.5rem;
-  max-width: 9rem;
+.nav-group-title-wrap .nav-group-title {
+  margin-left: 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--color-text-muted);
 }
 
-/* Collapsed state — 与 .nav-logo .nav-text 特异性相同，靠源码顺序生效，勿上移 */
+/* Collapsed state — 与上方同特异性规则靠源码顺序生效，勿上移 */
 .nav-collapsed .nav-text {
   max-width: 0;
   opacity: 0;

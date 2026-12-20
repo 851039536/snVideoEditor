@@ -105,7 +105,7 @@ onUnmounted(() => {
       subtitle="调节视频亮度、对比度、饱和度与色温，实时预览效果"
     />
 
-    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+    <div class="page-grid page-grid--aside">
       <!-- 左侧：文件 + 预览 -->
       <div class="lg:col-span-2 space-y-4">
         <FileDropZone @files-selected="addFiles" />

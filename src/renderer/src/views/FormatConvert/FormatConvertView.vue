@@ -120,7 +120,7 @@ onUnmounted(() => {
       subtitle="视频/音频格式互转，支持快速复制与重编码两种模式"
     />
 
-    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+    <div class="page-grid page-grid--aside">
       <!-- 左侧：文件列表 -->
       <div class="lg:col-span-2 space-y-4">
         <FileDropZone @files-selected="addFiles" />

@@ -415,7 +415,7 @@ onUnmounted(() => {
       subtitle="输入 m3u8 播放地址下载视频，或从网页中自动提取 m3u8 链接"
     />
 
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <div class="page-grid">
       <!-- Left: URL & Headers -->
       <div class="space-y-3">
         <!-- URL Input -->

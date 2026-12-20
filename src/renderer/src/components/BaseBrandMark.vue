@@ -1,10 +1,10 @@
-<!-- 品牌标记：渐变方块 + 视频图标，侧栏与首页共用同一套实现 -->
+<!-- 品牌标记：渐变方块 + 视频图标，顶栏与首页共用同一套实现 -->
 <script setup lang="ts">
 import { Video } from 'lucide-vue-next'
 
 withDefaults(
   defineProps<{
-    /** 尺寸档位：sm = 侧栏 28px，md = 首页 35px（1rem = 14px） */
+    /** 尺寸档位：sm = 顶栏 28px，md = 首页 35px（1rem = 14px） */
     size?: 'sm' | 'md'
   }>(),
   {

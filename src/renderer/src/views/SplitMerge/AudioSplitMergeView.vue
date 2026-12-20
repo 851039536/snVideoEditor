@@ -287,7 +287,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="page-container">
+  <div class="page-container page-container--fluid">
     <!-- 页头 -->
     <BasePageHeader path="/audio-split" title="音频分割与合并" size="sm" />
 

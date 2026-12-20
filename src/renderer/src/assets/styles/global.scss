@@ -47,6 +47,8 @@
     --transition-fast: 0.12s;
     --transition-normal: 0.2s;
     --transition-slow: 0.3s;
+    --sidebar-w: 12.5rem;
+    --sidebar-w-collapsed: 4rem;
     --z-panel: 10;
     --z-overlay: 20;
     --z-modal: 50;
@@ -173,11 +175,55 @@
 
   /* ---- Shared layout components ---- */
 
+  .app-main {
+    scrollbar-gutter: stable;
+  }
+
+  /* 侧栏折叠为浮层时为主内容预留折叠宽度 */
+  .app-main--offset {
+    margin-left: var(--sidebar-w-collapsed);
+  }
+
   .page-container {
     max-width: 72rem;
     margin-left: auto;
     margin-right: auto;
     animation: slideUp 0.4s ease-out;
+  }
+
+  /* 播放器 / 时间轴等宽屏受益页面：取消限宽 */
+  .page-container--fluid {
+    max-width: none;
+  }
+
+  /* 标准两栏工作布局（lg 断点以上切栏，1rem = 14px 时与 gap-4 等价） */
+  .page-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+  }
+
+  /* 主副 2:1 布局：配合作业里的 lg:col-span-2 使用 */
+  .page-grid--aside {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  @media (min-width: 1024px) {
+    .page-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .page-grid.page-grid--aside {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+
+  /* 分组小标题：首页卡片分组与侧栏分组共用同一视觉层级 */
+  .section-label {
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: var(--color-text-muted);
   }
 
   .section-title {

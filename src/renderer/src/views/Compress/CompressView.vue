@@ -143,7 +143,7 @@ onUnmounted(() => {
       subtitle="智能压缩视频文件大小，支持 H.264 / H.265 编码，批量处理"
     />
 
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <div class="page-grid">
       <!-- 左侧：文件列表 -->
       <div class="space-y-3">
         <FileDropZone @files-selected="addFiles" />

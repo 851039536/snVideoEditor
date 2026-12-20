@@ -426,7 +426,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="page-container">
+  <div class="page-container page-container--fluid">
     <!-- 页头 -->
     <BasePageHeader path="/split-merge" title="视频分割与合并" size="sm" />
 
