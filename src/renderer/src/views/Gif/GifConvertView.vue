@@ -55,6 +55,7 @@ const maxDuration = ref(0)
 
 const FALLBACK_WIDTH = 640            // 元数据缺失时的回退宽度
 const SIZE_ESTIMATE_FACTOR = 0.3      // GIF 体积估算压缩系数
+const SIZE_WARN_MB = 100              // 预估体积达到该阈值时提示降低分辨率/帧率
 const QUALITY_SIZE_FACTORS: Record<string, number> = { high: 0.6, medium: 0.4, low: 0.2 }
 const LOOP_OPTIONS = [
   { label: '无限', val: 0 },
@@ -73,12 +74,13 @@ const canStart = computed((): boolean => {
   return files.value.length > 0 && !progressStore.isProcessing
 })
 
-function estimateGifSize(entry: FileEntry): string {
-  if (!entry.meta || !Number.isFinite(entry.meta.duration) || entry.meta.duration <= 0) { return '未知' }
+/** 估算单个文件的 GIF 输出字节数；元数据缺失或无效时返回 null */
+function estimateGifBytes(entry: FileEntry): number | null {
+  if (!entry.meta || !Number.isFinite(entry.meta.duration) || entry.meta.duration <= 0) { return null }
   // 截取范围只作用于列表首个文件，其余文件按完整时长估算
   const isFirstFile = files.value[0]?.path === entry.path
   const duration = enableTrim.value && isFirstFile ? (trimEndSec.value - trimStartSec.value) : entry.meta.duration
-  if (!Number.isFinite(duration) || duration <= 0) { return '未知' }
+  if (!Number.isFinite(duration) || duration <= 0) { return null }
   const w = computedWidth.value > 0 ? computedWidth.value : (entry.meta.width || FALLBACK_WIDTH)
   const h = (entry.meta.height && entry.meta.width > 0)
     ? Math.round(w * (entry.meta.height / entry.meta.width))
@@ -89,10 +91,39 @@ function estimateGifSize(entry: FileEntry): string {
   const frames = (duration / safeSpeed) * gif.fps
   const factor = QUALITY_SIZE_FACTORS[gif.quality]
   const estBytes = frames * pixels * factor * SIZE_ESTIMATE_FACTOR
+  return Number.isFinite(estBytes) ? estBytes : null
+}
+
+function estimateGifSize(entry: FileEntry): string {
+  const estBytes = estimateGifBytes(entry)
+  if (estBytes === null) { return '未知' }
   const estMB = estBytes / (1024 * 1024)
-  if (!Number.isFinite(estMB) || estMB < 0.1) { return '< 0.1 MB' }
+  if (estMB < 0.1) { return '< 0.1 MB' }
   return `~${estMB.toFixed(1)} MB`
 }
+
+/** 列表中最大预估体积（MB），超过阈值时在操作区提示 */
+const maxEstimatedMB = computed((): number => {
+  let maxBytes = 0
+  for (const entry of files.value) {
+    const bytes = estimateGifBytes(entry)
+    if (bytes !== null && bytes > maxBytes) {
+      maxBytes = bytes
+    }
+  }
+  return maxBytes / (1024 * 1024)
+})
+
+/** 当前将转换的范围提示文案 */
+const convertScopeText = computed((): string => {
+  if (enableTrim.value) {
+    return `仅截取首个文件 ${formatDuration(Math.max(0, trimEndSec.value - trimStartSec.value))}`
+  }
+  if (files.value[0]?.meta) {
+    return `完整视频 ${formatDuration(files.value[0].meta.duration)}（未启用截取）`
+  }
+  return '完整视频（未启用截取）'
+})
 
 async function startConvert(): Promise<void> {
   errorMsg.value = ''
@@ -311,6 +342,9 @@ onUnmounted(() => {
               {{ opt.label }}
             </option>
           </select>
+          <p v-if="computedWidth <= 0" class="text-xs text-warning mt-2">
+            原始尺寸在高分辨率视频上会显著增大 GIF 体积，建议选择 480px 或 640px
+          </p>
         </div>
 
         <!-- 循环设置 -->
@@ -363,6 +397,17 @@ onUnmounted(() => {
           <Zap :size="18" />
           {{ progressStore.isProcessing ? '转换中...' : `开始转换 (${files.length} 个文件)` }}
         </button>
+
+        <p
+          v-if="files.length > 0"
+          class="text-xs text-center"
+          :class="enableTrim ? 'text-accent-blue' : 'text-warning'"
+        >
+          将转换：{{ convertScopeText }}
+        </p>
+        <p v-if="maxEstimatedMB >= SIZE_WARN_MB" class="text-xs text-warning text-center">
+          预估体积约 {{ maxEstimatedMB.toFixed(0) }} MB，建议降低输出分辨率或帧率
+        </p>
 
         <ProgressPanel />
       </div>

@@ -22,6 +22,8 @@ export interface UseTrimTimelineOptions {
   videoPlayer?: Ref<HTMLMediaElement | null>
   /** 拖动时间轴暂停播放后的回调（同步 isPlaying 等 UI 状态） */
   onScrubPause?: () => void
+  /** 用户交互修改截取范围时回调（程序性重置如加载元数据不会触发） */
+  onTrimChange?: () => void
 }
 
 export function useTrimTimeline(opts: UseTrimTimelineOptions): {
@@ -58,6 +60,7 @@ export function useTrimTimeline(opts: UseTrimTimelineOptions): {
   const currentTime = opts.currentTime
   const videoPlayer = opts.videoPlayer
   const onScrubPause = opts.onScrubPause
+  const onTrimChange = opts.onTrimChange
 
   const timelineRef = ref<HTMLDivElement | null>(null)
   const dragging = ref<'start' | 'end' | null>(null)
@@ -75,6 +78,7 @@ export function useTrimTimeline(opts: UseTrimTimelineOptions): {
       trimEnd.value = clamp(total, trimStart.value + minGap, max)
       seekTo(trimEnd.value)
     }
+    onTrimChange?.()
   }
 
   const startParts = computed((): string[] => secondsToHMS(trimStart.value).split(':'))
@@ -182,6 +186,7 @@ export function useTrimTimeline(opts: UseTrimTimelineOptions): {
       trimEnd.value = clamp(trimEnd.value + delta, trimStart.value + minGap, duration.value)
       seekTo(trimEnd.value)
     }
+    onTrimChange?.()
   }
 
   function startScrub(e: PointerEvent): void {
@@ -248,12 +253,14 @@ export function useTrimTimeline(opts: UseTrimTimelineOptions): {
       if (trimStart.value !== clamped) {
         trimStart.value = clamped
         seekTo(clamped)
+        onTrimChange?.()
       }
     } else {
       const clamped = clamp(rawT, trimStart.value + minGap, duration.value)
       if (trimEnd.value !== clamped) {
         trimEnd.value = clamped
         seekTo(clamped)
+        onTrimChange?.()
       }
     }
   }

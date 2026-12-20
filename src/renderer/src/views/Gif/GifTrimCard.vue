@@ -69,6 +69,12 @@ const {
   videoPlayer,
   onScrubPause: () => {
     isPlaying.value = false
+  },
+  // 用户拖动/微调截取范围时自动启用截取，避免选好范围后仍转换完整视频
+  onTrimChange: () => {
+    if (!enableTrim.value) {
+      enableTrim.value = true
+    }
   }
 })
 
@@ -117,12 +123,14 @@ function stepForward(): void {
   seekVideoPlayer(t)
 }
 
-// 将前后手柄定位到当前播放位置
+// 将前后手柄定位到当前播放位置（定位手柄即视为要截取，自动启用截取）
 function snapStartHere(): void {
+  enableTrim.value = true
   trimStartSec.value = clamp(currentTime.value, 0, trimEndSec.value - MIN_TRIM_GAP)
 }
 
 function snapEndHere(): void {
+  enableTrim.value = true
   trimEndSec.value = clamp(currentTime.value, trimStartSec.value + MIN_TRIM_GAP, maxDuration.value)
 }
 
@@ -231,7 +239,7 @@ onUnmounted(() => {
     </div>
 
     <p v-if="!enableTrim" class="text-xs text-text-muted mb-3">
-      拖拽下方摇杆选取范围，点击「启用截取」按钮启用截取
+      拖拽时间轴手柄或修改时间会自动启用截取；不启用时转换完整视频
     </p>
 
     <!-- 工具栏：拖动暂停 / 快捷键 / 步进 / 手柄定位 / 时间输入 -->
@@ -321,8 +329,13 @@ onUnmounted(() => {
         </div>
       </div>
       <span class="text-xs text-text-secondary shrink-0">
-        选中片段时长：
-        <span class="text-sm font-mono text-accent-blue font-semibold">{{ trimDurationStr }}</span>
+        {{ enableTrim ? '选中片段时长：' : '未启用截取（将转换完整视频）：' }}
+        <span
+          class="text-sm font-mono font-semibold"
+          :class="enableTrim ? 'text-accent-blue' : 'text-warning'"
+        >
+          {{ enableTrim ? trimDurationStr : secondsToHMS(maxDuration) }}
+        </span>
       </span>
     </div>
 
