@@ -21,7 +21,7 @@ const crfTicks = computed(() => buildCrfTicks(props.state.crfMax));
   <div class="glass-card p-4 space-y-3">
     <h3 class="text-base font-semibold text-text-primary">压缩参数</h3>
 
-    <!-- Resolution -->
+    <!-- 输出分辨率 -->
     <div>
       <label class="text-sm text-text-secondary mb-2 block">输出分辨率</label>
       <select v-model="params.resolution" class="select-input w-full">
@@ -31,7 +31,7 @@ const crfTicks = computed(() => buildCrfTicks(props.state.crfMax));
       </select>
     </div>
 
-    <!-- Bitrate -->
+    <!-- 视频码率 -->
     <div :class="{ 'opacity-40': state.targetSizeActive }">
       <InfoTooltip title="视频码率是什么？" widthClass="w-72">
         <template #label>
@@ -68,7 +68,7 @@ const crfTicks = computed(() => buildCrfTicks(props.state.crfMax));
       </select>
     </div>
 
-    <!-- Target size (optional, overrides bitrate/CRF) -->
+    <!-- 目标体积（可选，覆盖码率/CRF） -->
     <div>
       <InfoTooltip title="目标体积怎么算？" widthClass="w-80">
         <template #label>
@@ -104,7 +104,7 @@ const crfTicks = computed(() => buildCrfTicks(props.state.crfMax));
       </p>
     </div>
 
-    <!-- CRF Slider -->
+    <!-- CRF 质量滑块 -->
     <div :class="{ 'opacity-40 pointer-events-none': !state.crfActive }">
       <label class="text-sm text-text-secondary">
         CRF 质量 ({{ params.crfValue }})
@@ -123,7 +123,7 @@ const crfTicks = computed(() => buildCrfTicks(props.state.crfMax));
       </div>
     </div>
 
-    <!-- Codec -->
+    <!-- 编码格式 -->
     <div>
       <InfoTooltip title="编码格式有什么区别？" widthClass="w-80">
         <template #label>
@@ -168,7 +168,7 @@ const crfTicks = computed(() => buildCrfTicks(props.state.crfMax));
       </select>
     </div>
 
-    <!-- Audio Bitrate -->
+    <!-- 音频码率 -->
     <div>
       <InfoTooltip title="音频码率是什么？" widthClass="w-72">
         <template #label>
@@ -193,7 +193,7 @@ const crfTicks = computed(() => buildCrfTicks(props.state.crfMax));
       </select>
     </div>
 
-    <!-- Encoding Preset (CPU + non-VP9 only) -->
+    <!-- 编码速度预设（仅 CPU 且非 VP9） -->
     <div v-if="state.showPreset">
       <InfoTooltip title="编码预设是什么意思？" widthClass="w-72">
         <template #label>
@@ -232,7 +232,7 @@ const crfTicks = computed(() => buildCrfTicks(props.state.crfMax));
       </select>
     </div>
 
-    <!-- NVENC Encoding Preset (GPU NVENC only) -->
+    <!-- NVENC 编码预设（仅 NVIDIA GPU） -->
     <div v-if="state.showNvencPreset">
       <InfoTooltip title="NVENC 预设是什么？" widthClass="w-72">
         <template #label>
@@ -271,7 +271,7 @@ const crfTicks = computed(() => buildCrfTicks(props.state.crfMax));
       </select>
     </div>
 
-    <!-- 2-Pass (CPU + bitrate only) -->
+    <!-- 2-Pass（仅 CPU 且有码率约束） -->
     <div v-if="state.showTwoPass" class="flex items-center gap-3">
       <InfoTooltip inline title="什么是 2-Pass？" widthClass="w-72">
         <template #label>

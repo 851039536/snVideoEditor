@@ -3,7 +3,7 @@ import * as path from 'path'
 import * as os from 'os'
 import type { ProgressCallback } from './ffmpeg-shared'
 import { resetCancelled } from './ffmpeg-shared'
-import { isGpuCodec } from '@shared/codec'
+import { isGpuCodec, isNvencCodec } from '@shared/codec'
 import { runFfmpeg } from './ffmpeg-runner'
 import { runBatch } from './batch-runner'
 import { assertInputFileExists, disposePath } from './fs-utils'
@@ -16,17 +16,17 @@ import type { CompressFileRequest } from '@shared/compress'
 
 const logger = createLogger('compress')
 
-export interface CompressOptions extends CompressFileRequest {
+/** 压缩任务共用的回调集合（单文件与批量共用） */
+interface CompressCallbacks {
   onProgress?: ProgressCallback
   /** NVENC 驱动不兼容、已回退到 CPU 编码时回调 */
   onFallback?: (original: string, fallback: string) => void
 }
 
-export interface BatchCompressOptions {
+interface CompressOptions extends CompressFileRequest, CompressCallbacks {}
+
+export interface BatchCompressOptions extends CompressCallbacks {
   files: CompressFileRequest[]
-  onProgress?: ProgressCallback
-  /** NVENC 驱动不兼容、已回退到 CPU 编码时回调 */
-  onFallback?: (original: string, fallback: string) => void
 }
 
 /** 单遍压缩的执行结果 */
@@ -37,12 +37,12 @@ interface CompressPassResult {
 }
 
 /**
- * 执行单遍压缩。
+ * 执行一遍压缩（单遍，或 2-pass 的某一遍）。
  * 2-pass 时把 pass1 映射到 0~49%、pass2 映射到 50~99%，避免分析遍期间进度条纹丝不动。
  */
 async function runCompressPass(
   args: string[],
-  opts: CompressOptions,
+  onProgress: ProgressCallback | undefined,
   pass?: 1 | 2
 ): Promise<CompressPassResult> {
   const isPass1 = pass === 1
@@ -54,7 +54,7 @@ async function runCompressPass(
       : undefined,
     maxPercent: isPass1 ? 49 : 99,
     emitDone: !isPass1,
-    onProgress: opts.onProgress
+    onProgress
   })
   return {
     ok: result.ok,
@@ -69,6 +69,13 @@ function compressFailureError(label: string, stderrText: string): AppError {
   return new AppError(`FFmpeg 压缩失败${suffix}:\n${extractErrorSummary(stderrText)}`, { code: 'FFMPEG_FAILED' })
 }
 
+/** 单遍收尾选项：pass1 不产出文件，需要跳过校验与输出清理 */
+interface FinishPassOptions {
+  label: string
+  verifyOutput?: boolean
+  cleanupOutput?: boolean
+}
+
 /**
  * 压缩三态约定的收尾：成功 → 校验产物；取消 → 清理输出并返回 false；失败 → 清理输出并抛错。
  * （取值约定：true=成功、false=取消、抛错=失败，调用方据此处理。）
@@ -76,16 +83,19 @@ function compressFailureError(label: string, stderrText: string): AppError {
 async function finishCompressPass(
   result: CompressPassResult,
   output: string,
-  label: string,
-  verifyOutput = true
+  { label, verifyOutput = true, cleanupOutput = true }: FinishPassOptions
 ): Promise<boolean> {
   if (result.cancelled) {
-    // 被中止时 ffmpeg 不会写 moov，落盘文件必然无法播放，直接清掉避免用户误开
-    disposePath(output)
+    if (cleanupOutput) {
+      // 被中止时 ffmpeg 不会写 moov，落盘文件必然无法播放，直接清掉避免用户误开
+      disposePath(output)
+    }
     return false
   }
   if (!result.ok) {
-    disposePath(output)
+    if (cleanupOutput) {
+      disposePath(output)
+    }
     throw compressFailureError(label, result.stderrText)
   }
   if (verifyOutput) {
@@ -115,8 +125,6 @@ const DRIVER_ERROR_PATTERN = /Driver does not support|minimum required/i
 async function compressVideo(opts: CompressOptions): Promise<boolean> {
   assertInputFileExists(opts.input)
 
-  resetCancelled()
-
   const normalized: CompressOptions = { ...opts, codec: opts.codec || 'libx264' }
   const isGpu = isGpuCodec(normalized.codec)
   const useTwoPass = normalized.twoPass && !!normalized.bitrate && !isGpu
@@ -129,8 +137,8 @@ async function runSinglePass(
   gpuMode: GpuPipelineMode = 'software'
 ): Promise<boolean> {
   const args = [...buildCompressArgs(codecOpts, gpuMode), codecOpts.output]
-  const result = await runCompressPass(args, codecOpts)
-  return finishCompressPass(result, codecOpts.output, '')
+  const result = await runCompressPass(args, codecOpts.onProgress)
+  return finishCompressPass(result, codecOpts.output, { label: '' })
 }
 
 /** 2-pass：分析遍 + 编码遍；passlog 落在系统临时目录，成功/失败/取消（含 pass1 中途取消）都清理 */
@@ -157,16 +165,22 @@ async function runTwoPass(opts: CompressOptions): Promise<boolean> {
       'null',
       NULL_SINK
     ]
-    const pass1Result = await runCompressPass(pass1Args, opts, 1)
-    // pass1 只做分析、不产出文件，跳过产物校验
-    if (!(await finishCompressPass(pass1Result, opts.output, '第 1 遍', false))) {
+    const pass1Result = await runCompressPass(pass1Args, opts.onProgress, 1)
+    // pass1 只做分析、不产出文件：跳过产物校验，失败/取消也不清理输出路径（可能是已存在的旧文件）
+    if (
+      !(await finishCompressPass(pass1Result, opts.output, {
+        label: '第 1 遍',
+        verifyOutput: false,
+        cleanupOutput: false
+      }))
+    ) {
       return false
     }
 
     // Pass 2: 实际编码
     const pass2Args = [...baseArgs, '-pass', '2', '-passlogfile', passLogPrefix, opts.output]
-    const pass2Result = await runCompressPass(pass2Args, opts, 2)
-    return finishCompressPass(pass2Result, opts.output, '第 2 遍')
+    const pass2Result = await runCompressPass(pass2Args, opts.onProgress, 2)
+    return finishCompressPass(pass2Result, opts.output, { label: '第 2 遍' })
   } finally {
     cleanupPassLogs()
   }
@@ -174,45 +188,49 @@ async function runTwoPass(opts: CompressOptions): Promise<boolean> {
 
 /** NVENC 三级回退：full-gpu → 软件解码 + NVENC → libx264；非 NVENC 直接单遍 */
 async function runSinglePassWithFallback(opts: CompressOptions): Promise<boolean> {
-  const isNvenc = opts.codec.includes('nvenc')
+  if (!isNvencCodec(opts.codec)) {
+    return runSinglePass(opts, 'software')
+  }
 
   try {
     // Level 1: NVENC 全 GPU 流水线（NVDEC 解码 → scale_cuda → NVENC）
-    return await runSinglePass(opts, isNvenc ? 'full-gpu' : 'software')
+    return await runSinglePass(opts, 'full-gpu')
   } catch (e) {
-    if (!isNvenc) {
-      throw e
-    }
-    const message = toMessage(e)
-
-    if (GPU_PIPELINE_ERROR_PATTERN.test(message)) {
-      // Level 2: GPU 流水线不可用（无 CUDA / 无 scale_cuda），改软件解码 + NVENC
-      logger.warn('GPU 流水线不可用，回退软件解码 + NVENC：', message.slice(0, 200))
-      try {
-        return await runSinglePass(opts, 'software')
-      } catch (e1) {
-        if (DRIVER_ERROR_PATTERN.test(toMessage(e1))) {
-          // Level 3: 软件解码重试后仍报驱动不兼容 → libx264
-          return fallbackToCpu(e1, opts)
-        }
-        throw e1
-      }
-    }
-
-    if (DRIVER_ERROR_PATTERN.test(message)) {
-      // Level 3: NVENC 驱动直接不兼容 → libx264
-      return fallbackToCpu(e, opts)
-    }
-
-    throw e
+    return handleNvencFailure(e, opts)
   }
+}
+
+/** NVENC 编码失败时按 stderr 特征逐级降级：GPU 流水线 → 软件解码 → CPU */
+async function handleNvencFailure(err: unknown, opts: CompressOptions): Promise<boolean> {
+  const message = toMessage(err)
+
+  if (GPU_PIPELINE_ERROR_PATTERN.test(message)) {
+    // Level 2: GPU 流水线不可用（无 CUDA / 无 scale_cuda），改软件解码 + NVENC
+    logger.warn('GPU 流水线不可用，回退软件解码 + NVENC：', message.slice(0, 200))
+    try {
+      return await runSinglePass(opts, 'software')
+    } catch (e1) {
+      if (DRIVER_ERROR_PATTERN.test(toMessage(e1))) {
+        // Level 3: 软件解码重试后仍报驱动不兼容 → libx264
+        return fallbackToCpu(e1, opts)
+      }
+      throw e1
+    }
+  }
+
+  if (DRIVER_ERROR_PATTERN.test(message)) {
+    // Level 3: NVENC 驱动直接不兼容 → libx264
+    return fallbackToCpu(err, opts)
+  }
+
+  throw err
 }
 
 /** 回退 CPU 编码（libx264），并通知调用方发生了回退 */
 async function fallbackToCpu(err: unknown, opts: CompressOptions): Promise<boolean> {
   logger.warn('NVENC 驱动不兼容，自动回退 libx264：', toMessage(err).slice(0, 200))
   opts.onFallback?.(opts.codec, 'libx264')
-  const fallbackOpts = { ...opts, codec: 'libx264', preset: opts.preset || 'fast' }
+  const fallbackOpts = { ...opts, codec: 'libx264' }
   return runSinglePass(fallbackOpts, 'software')
 }
 

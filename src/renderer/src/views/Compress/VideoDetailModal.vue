@@ -93,7 +93,7 @@ onUnmounted(() => {
             </button>
           </div>
 
-          <!-- Loading -->
+          <!-- 加载态 -->
           <div v-if="detailLoading" class="detail-loading">
             <p class="text-text-secondary text-sm">正在获取视频信息...</p>
           </div>
@@ -130,7 +130,7 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <!-- No meta (fetch failed or never fetched) -->
+          <!-- 无元信息（读取失败或尚未读取） -->
           <div v-else class="detail-loading">
             <p class="text-text-muted text-sm">无法获取视频信息</p>
           </div>

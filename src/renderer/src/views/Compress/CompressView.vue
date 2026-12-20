@@ -32,7 +32,7 @@ import type { CompressParamsUiState } from '@/types/compress';
 // 文件列表使用模块级持久 ref，切换页面再返回时压缩过程内容不丢失
 const { files, addFiles, removeFile, selectOutputDir, setOutputDir } = useFileList(COMPRESS_SUFFIX, compressFiles);
 
-// Compression params — persisted preset + encoder capability detection
+// 压缩参数：持久化预设 + 编码器能力检测
 const {
   params,
   hasNvidiaEncoders,
@@ -58,7 +58,7 @@ const paramsUiState = computed<CompressParamsUiState>(() => ({
   hasQsvEncoders: hasQsvEncoders.value
 }));
 
-// Batch compression flow — file statuses, progress mapping, result summary
+// 批量压缩流程：文件状态、进度映射与结果汇总
 const {
   fileStatuses,
   compressResult,
@@ -94,7 +94,7 @@ const compressResultRows = computed(() =>
   compressResult.value.map((item) => ({ ...item, change: sizeChangeText(item) }))
 );
 
-// Common paths for quick output selection
+// 常用目录快捷选择
 const { loadingPath, fetchCommonPaths, resolveQuickDir } = useCommonPaths();
 const sourceDir = computed(() => {
   if (files.value.length === 0) {
@@ -123,8 +123,7 @@ async function selectQuickDir(type: 'desktop' | 'downloads' | 'source'): Promise
 }
 
 onMounted(() => {
-  // Register the progress listener for the whole mounted lifetime, so that
-  // navigating away and back re-subscribes and keeps showing live progress.
+  // 在整个挂载期注册进度监听：切走页面再返回会重新订阅，持续显示实时进度
   window.electronAPI.onProgress(handleProgress);
   fetchCommonPaths();
   loadAvailableEncoders();
@@ -137,7 +136,7 @@ onUnmounted(() => {
 
 <template>
   <div class="page-container">
-    <!-- Header -->
+    <!-- 页头 -->
     <BasePageHeader
       path="/compress"
       title="视频压缩"
@@ -145,11 +144,11 @@ onUnmounted(() => {
     />
 
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-      <!-- Left: File List -->
+      <!-- 左侧：文件列表 -->
       <div class="space-y-3">
         <FileDropZone @files-selected="addFiles" />
 
-        <!-- File Table -->
+        <!-- 文件表格 -->
         <div v-if="fileRows.length > 0" class="glass-card overflow-hidden">
           <table class="w-full text-sm">
             <thead>
@@ -213,16 +212,16 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <!-- Right: Parameters -->
+      <!-- 右侧：参数配置 -->
       <div class="space-y-3">
-        <!-- Compression Parameters -->
+        <!-- 压缩参数面板 -->
         <CompressParams :params="params" :state="paramsUiState" />
 
-        <!-- Output -->
+        <!-- 输出设置 -->
         <div class="glass-card">
           <h3 class="section-title">输出设置</h3>
 
-          <!-- Quick select -->
+          <!-- 快捷目录 -->
           <div class="flex gap-2 flex-wrap">
             <button
               @click="selectQuickDir('desktop')"
@@ -251,7 +250,7 @@ onUnmounted(() => {
             </button>
           </div>
 
-          <!-- Current output dir -->
+          <!-- 当前输出目录 -->
           <p v-if="selectedOutputDir" class="text-xs text-accent-light mt-2 truncate">
             {{ selectedOutputDir }}
           </p>
@@ -264,12 +263,12 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <!-- Error -->
+        <!-- 错误提示 -->
         <div v-if="errorMsg" class="alert-danger">
           <p>{{ errorMsg }}</p>
         </div>
 
-        <!-- Start -->
+        <!-- 开始压缩 -->
         <button
           @click="startCompress"
           :disabled="!canStart"
@@ -283,7 +282,7 @@ onUnmounted(() => {
 
         <ProgressPanel />
 
-        <!-- Compression Result Comparison -->
+        <!-- 压缩结果对比 -->
         <div v-if="compressResultRows.length > 0" class="glass-card p-4">
           <h3 class="text-base font-semibold text-text-primary mb-3">压缩结果对比</h3>
           <div class="space-y-2">
@@ -308,7 +307,7 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- Video Detail Modal -->
+    <!-- 视频详情弹窗 -->
     <VideoDetailModal :entry="detailEntry" @close="closeDetail" />
   </div>
 </template>

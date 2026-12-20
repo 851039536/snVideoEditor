@@ -1,8 +1,18 @@
 // 双进程共享：编解码器字符串判断（主进程与渲染进程单一数据源）
 
+/** 判断编码器字符串是否为 NVIDIA NVENC */
+export function isNvencCodec(codec: string): boolean {
+  return codec.includes('nvenc')
+}
+
+/** 判断编码器字符串是否为 Intel QuickSync */
+export function isQsvCodec(codec: string): boolean {
+  return codec.includes('qsv')
+}
+
 /** 判断编码器字符串是否为 GPU 加速编码器（NVENC / QuickSync） */
 export function isGpuCodec(codec: string): boolean {
-  return codec.includes('nvenc') || codec.includes('qsv')
+  return isNvencCodec(codec) || isQsvCodec(codec)
 }
 
 /** 判断编码器字符串是否为 VP9（libvpx-vp9）。

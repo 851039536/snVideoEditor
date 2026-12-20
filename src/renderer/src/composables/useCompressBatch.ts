@@ -70,12 +70,10 @@ export function useCompressBatch(opts: {
 
   function handleProgress(info: ProgressInfo): void {
     progressStore.update(info)
-    // 根据 currentFile 索引在运行快照中定位当前文件，仅在状态变化时写入
+    // 根据 currentFile 索引在运行快照中定位当前文件；重复写入同一值不会触发响应式更新
     if (info.currentFile > 0 && info.currentFile <= runSnapshot.length) {
       const entry = runSnapshot[info.currentFile - 1]
-      if (fileStatuses.value[entry.path] !== 'processing') {
-        fileStatuses.value[entry.path] = 'processing'
-      }
+      fileStatuses.value[entry.path] = 'processing'
     }
   }
 
@@ -115,54 +113,50 @@ export function useCompressBatch(opts: {
     runSnapshot = snapshot
   }
 
-  /** 汇总成功文件的压缩前后体积对比；fresh=false 表示结果已过期应中止 */
-  async function applySuccesses(
-    result: CompressBatchResult,
-    snapshot: FileEntry[],
-    currentRunId: number
-  ): Promise<{ fresh: boolean; grownNames: string[] }> {
-    const stale = { fresh: false, grownNames: [] as string[] }
-    if (result.successFiles.length === 0) {
-      return { fresh: true, grownNames: [] }
-    }
-    const outputInfos = await Promise.all(
-      result.successFiles.map(async (outputPath) => {
+  /** 批量读取输出文件信息；读取失败的文件返回 null（后续被过滤） */
+  async function fetchOutputInfos(outputPaths: string[]): Promise<(OutputFileInfo | null)[]> {
+    return Promise.all(
+      outputPaths.map(async (outputPath) => {
         try {
           const fileInfo = await window.electronAPI.getFileInfo(outputPath)
           return { outputPath, fileInfo }
         } catch {
+          // 输出文件信息读取失败：按无效结果过滤，不影响其余成功项展示
           return null
         }
       })
     )
-    if (currentRunId !== runId) {
-      return stale
-    }
+  }
 
-    const outputPathMap = new Map(snapshot.map((f) => [f.outputPath, f]))
-    const valid = outputInfos.filter((r): r is OutputFileInfo => r !== null)
-    // 源文件缺少 meta 时批量补取大小，避免循环内串行 IPC
-    const missingOriginals = valid
-      .map((r) => outputPathMap.get(r.outputPath))
-      .filter((entry): entry is FileEntry => entry !== undefined && !entry.meta)
-    const originalSizes = await Promise.all(
-      missingOriginals.map(async (entry) => {
+  /** 批量补取缺少 meta 的源文件大小，避免循环内串行 IPC */
+  async function fetchOriginalSizeMap(entries: FileEntry[]): Promise<Map<string, number>> {
+    const sizes = await Promise.all(
+      entries.map(async (entry) => {
         try {
           return (await window.electronAPI.getFileInfo(entry.path)).size
         } catch {
+          // 源文件大小读取失败：按 0 处理，仅影响结果对比中的体积变化展示
           return 0
         }
       })
     )
-    if (currentRunId !== runId) {
-      return stale
-    }
-    const originalSizeMap = new Map<string, number>()
-    missingOriginals.forEach((entry, i) => originalSizeMap.set(entry.path, originalSizes[i]))
+    return new Map(entries.map((entry, index) => [entry.path, sizes[index]]))
+  }
 
+  /** 根据成功输出组装结果项、体积膨胀文件名与更新后的状态表 */
+  function summarizeSuccesses(
+    valid: OutputFileInfo[],
+    outputPathMap: Map<string, FileEntry>,
+    originalSizeMap: Map<string, number>,
+    currentStatuses: Record<string, BatchFileStatus>
+  ): {
+    items: CompressResultItem[]
+    grownNames: string[]
+    nextStatuses: Record<string, BatchFileStatus>
+  } {
     const items: CompressResultItem[] = []
     const grownNames: string[] = []
-    const nextStatuses = { ...fileStatuses.value }
+    const nextStatuses = { ...currentStatuses }
     for (const { outputPath, fileInfo } of valid) {
       const original = outputPathMap.get(outputPath)
       if (!original) {
@@ -177,11 +171,60 @@ export function useCompressBatch(opts: {
       }
       nextStatuses[original.path] = 'completed'
     }
+    return { items, grownNames, nextStatuses }
+  }
+
+  /** 汇总成功文件的压缩前后体积对比；fresh=false 表示结果已过期应中止 */
+  async function applySuccesses(
+    result: CompressBatchResult,
+    snapshot: FileEntry[],
+    currentRunId: number
+  ): Promise<{ fresh: boolean; grownNames: string[] }> {
+    const stale = { fresh: false, grownNames: [] as string[] }
+    if (result.successFiles.length === 0) {
+      return { fresh: true, grownNames: [] }
+    }
+
+    const outputInfos = await fetchOutputInfos(result.successFiles)
+    if (currentRunId !== runId) {
+      return stale
+    }
+
+    const outputPathMap = new Map(snapshot.map((f) => [f.outputPath, f]))
+    const valid = outputInfos.filter((r): r is OutputFileInfo => r !== null)
+    const missingOriginals = valid
+      .map((r) => outputPathMap.get(r.outputPath))
+      .filter((entry): entry is FileEntry => entry !== undefined && !entry.meta)
+    const originalSizeMap = await fetchOriginalSizeMap(missingOriginals)
+    if (currentRunId !== runId) {
+      return stale
+    }
+
+    const { items, grownNames, nextStatuses } = summarizeSuccesses(
+      valid,
+      outputPathMap,
+      originalSizeMap,
+      fileStatuses.value
+    )
     if (items.length > 0) {
       compressResult.value = [...compressResult.value, ...items]
       fileStatuses.value = nextStatuses
     }
     return { fresh: true, grownNames }
+  }
+
+  /** 组装失败明细文案（部分成功与全部失败两种口径） */
+  function buildFailureMessage(result: CompressBatchResult, snapshot: FileEntry[]): string {
+    const knownPaths = new Set(snapshot.map((f) => f.path))
+    const details = result.failed
+      .map((item) => {
+        const name = knownPaths.has(item.input) ? getFileName(item.input) : item.input
+        return `${name}: ${item.error.slice(0, 500)}`
+      })
+      .join('\n')
+    return result.successFiles.length > 0
+      ? `部分完成：${result.successFiles.length} 个成功，${result.failed.length} 个失败:\n${details}`
+      : `${result.failed.length} 个文件压缩失败:\n${details}`
   }
 
   /** 标记失败文件并拼装失败/回退/体积膨胀提示信息 */
@@ -192,17 +235,7 @@ export function useCompressBatch(opts: {
         nextStatuses[item.input] = 'failed'
       }
       fileStatuses.value = nextStatuses
-      const knownPaths = new Set(snapshot.map((f) => f.path))
-      const failedDetails = result.failed
-        .map((item) => {
-          const name = knownPaths.has(item.input) ? getFileName(item.input) : item.input
-          return `${name}: ${item.error.slice(0, 500)}`
-        })
-        .join('\n')
-      errorMsg.value =
-        result.successFiles.length > 0
-          ? `部分完成：${result.successFiles.length} 个成功，${result.failed.length} 个失败:\n${failedDetails}`
-          : `${result.failed.length} 个文件压缩失败:\n${failedDetails}`
+      errorMsg.value = buildFailureMessage(result, snapshot)
     }
 
     // NVENC 驱动不兼容自动回退警告

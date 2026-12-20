@@ -1,5 +1,6 @@
 // 压缩相关的纯计算：目标体积换算、体积预估、CRF 刻度与结果变化文案
-import { isHevcCodec, isVp9Codec } from '@/utils/codec'
+import { isHevcCodec, isQsvCodec, isVp9Codec } from '@/utils/codec'
+import { parseResolutionBox } from '@shared/compress'
 import type { FileEntry, VideoMeta } from '@/types/file'
 import type { CompressPreset } from '@/stores/settings'
 import type { CompressResultItem } from '@/types/compress'
@@ -26,8 +27,7 @@ export function parseTargetSizeMB(raw: string): number {
  * 按目标体积反算视频码率（kbps）：总码率 = MB × 8192 ÷ 时长，再减去音频码率。
  * 时长或目标非法时返回 0（调用方回退到原码率 / CRF 模式）。
  */
-function targetBitrateKbps(targetSizeMB: string, durationSec: number, audioBitrate: string): number {
-  const targetMB = parseTargetSizeMB(targetSizeMB)
+function targetBitrateKbps(targetMB: number, durationSec: number, audioBitrate: string): number {
   if (targetMB <= 0 || durationSec <= 0) {
     return 0
   }
@@ -38,10 +38,11 @@ function targetBitrateKbps(targetSizeMB: string, durationSec: number, audioBitra
 
 /** 目标体积模式下按文件时长换算码率；未启用或时长未知时返回用户原本的码率 */
 function resolveVideoBitrate(params: CompressPreset, durationSec: number): string {
-  if (parseTargetSizeMB(params.targetSizeMB) <= 0) {
+  const targetMB = parseTargetSizeMB(params.targetSizeMB)
+  if (targetMB <= 0) {
     return params.bitrate
   }
-  const kbps = targetBitrateKbps(params.targetSizeMB, durationSec, params.audioBitrate)
+  const kbps = targetBitrateKbps(targetMB, durationSec, params.audioBitrate)
   return kbps > 0 ? `${kbps}k` : params.bitrate
 }
 
@@ -84,7 +85,7 @@ function codecSizeFactor(codec: string): number {
   if (isHevcCodec(codec)) {
     return 0.8
   }
-  if (codec.includes('qsv')) {
+  if (isQsvCodec(codec)) {
     return 1.2
   }
   return 1
@@ -120,14 +121,12 @@ export function crfTicks(crfMax: number): { value: number; label: string }[] {
 
 /** 输出分辨率相对源视频的像素数占比（同 CRF 下码率与像素数近似成正比） */
 function pixelAreaRatio(meta: VideoMeta, resolution: string): number {
-  const match = resolution.match(/^(\d+):(\d+)$/)
-  if (!match || !meta.width || !meta.height) {
+  const box = parseResolutionBox(resolution)
+  if (!box || !meta.width || !meta.height) {
     return 1
   }
-  const boxWidth = parseInt(match[1], 10)
-  const boxHeight = parseInt(match[2], 10)
   // 与 ffmpeg 侧一致：只缩小不放大
-  const scale = Math.min(1, boxWidth / meta.width, boxHeight / meta.height)
+  const scale = Math.min(1, box.width / meta.width, box.height / meta.height)
   return Math.max(0.1, scale * scale)
 }
 
@@ -161,7 +160,7 @@ export function estimateOutputSize(meta: VideoMeta | null, params: CompressPrese
   }
 
   // CRF 模式：源体积 × CRF 比例 × 编码器系数 × 输出像素占比
-  // CRF < 18 (near-lossless / lossless) typically produces larger or equal files
+  // CRF < 18（接近无损/无损）时输出体积通常大于等于原文件
   if (params.crfValue < 18) {
     return { kind: 'ge-original' }
   }
