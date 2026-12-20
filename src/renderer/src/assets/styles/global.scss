@@ -79,10 +79,6 @@
     --color-danger: #CF222E;
     --color-warning: #BF8700;
     --color-info: #0969DA;
-
-    --font-sans: 'PingFang SC', 'Microsoft YaHei', sans-serif;
-    --font-mono: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
-    --font-size-base: 14px;
   }
 
   * {
@@ -134,8 +130,6 @@
     border-radius: var(--radius-lg, 12px);
     padding: 1rem;
   }
-
-  // .glow-hover class removed (no more hover animation)
 
   .input-base {
     padding: 0.5rem 0.75rem;

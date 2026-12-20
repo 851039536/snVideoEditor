@@ -114,13 +114,4 @@ const etaText = computed((): string => {
   opacity: 0;
   transform: translateY(10px);
 }
-
-@keyframes shimmer {
-  0% { transform: translateX(-100%); }
-  100% { transform: translateX(100%); }
-}
-
-.animate-shimmer {
-  animation: shimmer 1.5s infinite;
-}
 </style>
