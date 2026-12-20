@@ -364,7 +364,7 @@ onUnmounted(() => {
 
           <!-- 播放控制 -->
           <div class="flex items-center justify-center gap-4 mb-3">
-            <button @click="stepBackward" class="player-btn p-2 rounded-full hover:bg-bg-tertiary transition-colors" title="后退">
+            <button @click="stepBackward" class="p-2 rounded-full hover:bg-bg-tertiary transition-colors" title="后退">
               <SkipBack :size="18" class="text-text-secondary" />
             </button>
             <button
@@ -374,7 +374,7 @@ onUnmounted(() => {
               <Pause v-if="isPlaying" :size="20" class="text-white" />
               <Play v-else :size="20" class="text-white ml-0.5" />
             </button>
-            <button @click="stepForward" class="player-btn p-2 rounded-full hover:bg-bg-tertiary transition-colors" title="前进">
+            <button @click="stepForward" class="p-2 rounded-full hover:bg-bg-tertiary transition-colors" title="前进">
               <SkipForward :size="18" class="text-text-secondary" />
             </button>
             <span class="text-xs text-text-muted font-mono ml-2">
@@ -566,19 +566,15 @@ onUnmounted(() => {
 <style scoped lang="scss">
 @use '../../assets/styles/timeline';
 
+/* ---- 音频页覆盖 _timeline.scss 默认蓝色主题：绿色选中区 + 更矮的轨道 ---- */
 .timeline-track {
   height: 40px;
-  border-radius: var(--radius-md, 8px);
 }
 
 .timeline-selected {
   background: linear-gradient(90deg, rgba(74, 222, 128, 0.3), rgba(16, 185, 129, 0.35));
   border-left: 2px solid var(--color-accent-light);
   border-right: 2px solid var(--color-accent-light);
-}
-
-.timeline-playhead {
-  outline: 1px solid rgba(255, 107, 107, 0.3);
 }
 
 .trim-handle {

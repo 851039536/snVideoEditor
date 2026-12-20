@@ -42,7 +42,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <header class="title-bar drag-region flex items-center justify-between h-12 bg-bg-secondary border-b border-bg-tertiary select-none">
+  <header class="title-bar drag-region flex items-center justify-between h-[var(--titlebar-h)] bg-bg-secondary border-b border-bg-tertiary select-none">
     <!-- Brand：点击返回首页 -->
     <button
       @click="goHome"
@@ -58,7 +58,7 @@ onUnmounted(() => {
     <div class="no-drag flex items-center h-full">
       <button
         @click="settingsStore.toggleTheme()"
-        class="window-btn h-full w-11 flex items-center justify-center text-text-secondary hover:bg-bg-tertiary hover:text-text-primary transition-colors duration-150"
+        class="h-full w-11 flex items-center justify-center text-text-secondary hover:bg-bg-tertiary hover:text-text-primary transition-colors duration-150"
         :title="settingsStore.theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'"
         :aria-label="settingsStore.theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'"
       >
@@ -68,7 +68,7 @@ onUnmounted(() => {
 
       <button
         @click="handleMinimize"
-        class="window-btn h-full w-11 flex items-center justify-center text-text-secondary hover:bg-bg-tertiary hover:text-text-primary transition-colors duration-150"
+        class="h-full w-11 flex items-center justify-center text-text-secondary hover:bg-bg-tertiary hover:text-text-primary transition-colors duration-150"
         title="最小化"
       >
         <Minus :size="16" />
@@ -76,7 +76,7 @@ onUnmounted(() => {
 
       <button
         @click="handleMaximize"
-        class="window-btn h-full w-11 flex items-center justify-center text-text-secondary hover:bg-bg-tertiary hover:text-text-primary transition-colors duration-150"
+        class="h-full w-11 flex items-center justify-center text-text-secondary hover:bg-bg-tertiary hover:text-text-primary transition-colors duration-150"
         title="最大化"
       >
         <Maximize2 v-if="!isMaximized" :size="14" />
@@ -85,7 +85,7 @@ onUnmounted(() => {
 
       <button
         @click="handleClose"
-        class="window-btn window-btn--close h-full w-11 flex items-center justify-center text-text-secondary hover:bg-red-600 hover:text-white transition-colors duration-150"
+        class="window-btn--close h-full w-11 flex items-center justify-center text-text-secondary hover:text-white transition-colors duration-150"
         title="关闭"
       >
         <X :size="18" />
@@ -95,10 +95,6 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.window-btn {
-  -webkit-app-region: no-drag;
-}
-
 .window-btn--close:hover {
   background-color: var(--color-danger);
 }

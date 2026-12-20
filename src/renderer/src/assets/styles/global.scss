@@ -49,6 +49,7 @@
     --transition-slow: 0.3s;
     --sidebar-w: 12.5rem;
     --sidebar-w-collapsed: 4rem;
+    --titlebar-h: 3rem;
     --z-panel: 10;
     --z-overlay: 20;
     --z-modal: 50;
@@ -121,6 +122,19 @@
 
   .no-drag {
     -webkit-app-region: no-drag;
+  }
+
+  /* 页面容器入场动画：.page-container 专用，不再依赖 Tailwind animate-slide-up 生成关键帧 */
+  @keyframes slideUp {
+    from {
+      opacity: 0;
+      transform: translateY(1.25rem);
+    }
+
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
   }
 }
 
@@ -203,11 +217,7 @@
     gap: 1rem;
   }
 
-  /* 主副 2:1 布局：配合作业里的 lg:col-span-2 使用 */
-  .page-grid--aside {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
+  /* 主副 2:1 布局修饰类：与 .page-grid 同用，配合作业里的 lg:col-span-2 使用 */
   @media (min-width: 1024px) {
     .page-grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -305,12 +315,6 @@
     overflow: hidden;
   }
 
-  /* ---- 播放器控制按钮（各视图共享，勿在组件内重复定义） ---- */
-
-  .player-btn {
-    cursor: pointer;
-  }
-
   /* ---- Slider base (colors set by scoped overrides) ---- */
 
   .slider-base {
@@ -331,26 +335,15 @@
     cursor: pointer;
   }
 
-  /* ---- Timeline handles（结构补充）----
-     位置/尺寸/偏移/光标以各视图 @use 的 _timeline.scss 为准（scoped 优先级更高），
-     此处只保留兜底骨架与 _timeline.scss 未定义的高度、::after 抓手居中能力；
-     需要调整手柄几何时请改 _timeline.scss，不要在此重复定义。 */
+  /* ---- Timeline handles（仅保留 _timeline.scss 未定义的部分）----
+     位置/尺寸/圆角/光标由各视图 @use 的 _timeline.scss 定义（scoped 优先级更高），
+     此处只保留抓手高度、居中骨架与 ::after 抓手条；需要调整手柄几何时请改 _timeline.scss。 */
 
   .trim-handle {
-    position: absolute;
-    z-index: 10;
     height: calc(100% + 0.5rem);
     display: flex;
     align-items: center;
     justify-content: center;
-  }
-
-  .trim-handle-start {
-    border-radius: var(--radius-sm, 4px) 0 0 var(--radius-sm, 4px);
-  }
-
-  .trim-handle-end {
-    border-radius: 0 var(--radius-sm, 4px) var(--radius-sm, 4px) 0;
   }
 
   .trim-handle::after {

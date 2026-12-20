@@ -68,7 +68,7 @@ const onNavLeave = (): void => {
     <div class="flex-1 flex flex-col gap-0.5 p-2 overflow-y-auto overflow-x-hidden">
       <template v-for="section in navSections" :key="section.title">
         <div v-if="section.title" class="nav-group-title-wrap">
-          <span class="nav-text nav-group-title">{{ section.title }}</span>
+          <span class="nav-text nav-group-title section-label">{{ section.title }}</span>
         </div>
         <button
           v-for="item in section.items"

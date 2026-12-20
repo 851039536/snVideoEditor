@@ -3,7 +3,7 @@
 /* Video detail modal */
 .detail-overlay {
   position: fixed;
-  top: 40px; // 跳过标题栏高度（TitleBar h-10）
+  top: var(--titlebar-h); // 跳过标题栏高度（与 TitleBar 共用 --titlebar-h token）
   right: 0;
   bottom: 0;
   left: 0;

@@ -496,6 +496,3 @@ onUnmounted(() => {
   </div>
 </template>
 
-<style scoped lang="scss">
-// TTS 页面使用全局样式即可
-</style>

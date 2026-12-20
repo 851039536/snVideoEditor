@@ -490,21 +490,21 @@ onUnmounted(() => {
             <div class="flex items-center gap-2">
               <button
                 @click="seekToStart"
-                class="player-btn p-1.5 rounded-md"
+                class="p-1.5 rounded-md"
                 title="跳到开始"
               >
                 <SkipBack :size="16" class="text-text-secondary" />
               </button>
               <button
                 @click="onTogglePlay"
-                class="player-btn p-2 rounded-full bg-accent-blue"
+                class="p-2 rounded-full bg-accent-blue"
               >
                 <Pause v-if="isPlaying" :size="16" class="text-white" />
                 <Play v-else :size="16" class="text-white ml-0.5" />
               </button>
               <button
                 @click="seekToEnd"
-                class="player-btn p-1.5 rounded-md"
+                class="p-1.5 rounded-md"
                 title="跳到结束"
               >
                 <SkipForward :size="16" class="text-text-secondary" />
@@ -854,26 +854,6 @@ onUnmounted(() => {
 <style scoped lang="scss">
 @use '../../assets/styles/timeline';
 
-/* ---- Timeline SplitMerge theme ---- */
-.timeline-track {
-  height: 48px;
-  border-radius: var(--radius-md, 8px);
-}
-
-.timeline-selected {
-  background: linear-gradient(90deg, rgba(91, 141, 239, 0.3), rgba(167, 139, 250, 0.35));
-  border-left: 2px solid hsl(var(--primary));
-  border-right: 2px solid var(--color-accent-light);
-}
-
-.timeline-playhead {
-  outline: 1px solid rgba(255, 107, 107, 0.3);
-}
-
-.trim-handle {
-  background: hsl(var(--primary));
-}
-
 /* ---- 待变速区段浮层（琥珀色，与裁剪选中区区分） ---- */
 .speed-segment-overlay {
   position: absolute;
@@ -898,12 +878,5 @@ onUnmounted(() => {
   padding: 0 4px;
   border-radius: var(--radius-sm, 4px);
   white-space: nowrap;
-}
-
-/* ---- Responsive ---- */
-@media (max-width: 768px) {
-  .timeline-track {
-    height: 40px;
-  }
 }
 </style>

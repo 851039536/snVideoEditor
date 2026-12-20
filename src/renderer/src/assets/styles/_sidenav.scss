@@ -63,12 +63,9 @@
     margin-left var(--transition-normal);
 }
 
+/* 分组标题复用全局 .section-label 的字号/字重/颜色，此处只修正 nav-text 的左边距 */
 .nav-group-title-wrap .nav-group-title {
   margin-left: 0;
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--color-text-muted);
 }
 
 /* Collapsed state — 与上方同特异性规则靠源码顺序生效，勿上移 */
