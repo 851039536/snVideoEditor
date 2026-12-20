@@ -54,6 +54,18 @@ function isChallengeTitle(title: string): boolean {
   return CHALLENGE_TITLE_RE.test(title)
 }
 
+/**
+ * 判断错误是否为导航被重定向/新导航打断（ERR_ABORTED，错误码 -3）。
+ * 这类中断由 did-finish-load / did-fail-load 决定真正的加载结果，不能当作失败处理。
+ */
+function isNavigationAborted(err: unknown): boolean {
+  if (!(err instanceof Error)) {
+    return false
+  }
+  const code = (err as Error & { code?: string }).code
+  return code === 'ERR_ABORTED' || err.message.includes('ERR_ABORTED')
+}
+
 /** 等待指定毫秒 */
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -211,11 +223,16 @@ function buildChallengeMessage(title: string): string {
     '2. 在浏览器中打开该页面，按 F12 → Network → 筛选 m3u8 → 复制地址粘贴到输入框'
 }
 
+/** 当前正在进行的抓取控制器：新请求到来时作废旧请求，避免共用 session 监听器互相覆盖 */
+let activeAbort: AbortController | null = null
+
 /**
  * 抓取网页中的 m3u8 地址，失败自动重试。
  *
  * 每次尝试新建一个不可见的窗口，但共用一个持久化会话（FETCH_PARTITION）：
  * 一次通过反爬验证后，通行 Cookie 会留给后续尝试与后续解析复用。
+ * 同一时刻只允许一个抓取在跑：渲染端的互斥锁随页面卸载失效，
+ * 并发抓取会互相覆盖/注销 session 级监听器，因此新请求直接作废旧请求。
  */
 export async function fetchPageM3u8ViaBrowser(pageUrl: string): Promise<PageFetchResult> {
   try {
@@ -225,13 +242,29 @@ export async function fetchPageM3u8ViaBrowser(pageUrl: string): Promise<PageFetc
     throw new AppError(`无效的网页地址: ${pageUrl}`, { code: 'INVALID_INPUT' })
   }
 
+  if (activeAbort) {
+    activeAbort.abort()
+  }
+  const abortController = new AbortController()
+  activeAbort = abortController
+  try {
+    return await fetchPageWithRetry(pageUrl, abortController.signal)
+  } finally {
+    if (activeAbort === abortController) {
+      activeAbort = null
+    }
+  }
+}
+
+/** 带重试的抓取循环；signal 被中止时立即结束（被新的解析请求取代） */
+async function fetchPageWithRetry(pageUrl: string, signal: AbortSignal): Promise<PageFetchResult> {
   let lastError: Error | null = null
   let attemptsUsed = 0
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     attemptsUsed = attempt
     try {
-      return await fetchPageOnce(pageUrl)
+      return await fetchPageOnce(pageUrl, signal)
     } catch (e) {
       lastError = e instanceof Error ? e : new Error(String(e))
       const retryable = (lastError as RetryableError).retryable !== false
@@ -240,6 +273,9 @@ export async function fetchPageM3u8ViaBrowser(pageUrl: string): Promise<PageFetc
         break
       }
       await delay(RETRY_DELAY_MS * attempt)
+      if (signal.aborted) {
+        break
+      }
     }
   }
 
@@ -255,17 +291,42 @@ export async function fetchPageM3u8ViaBrowser(pageUrl: string): Promise<PageFetc
  * 单次抓取：用不可见（全透明、置顶、鼠标穿透）的 Electron BrowserWindow 加载网页并拦截其中的 m3u8 请求。
  * 走真实 Chromium 引擎且页面保持可见状态，可绕过多数反爬检测。
  */
-function fetchPageOnce(pageUrl: string): Promise<PageFetchResult> {
+function fetchPageOnce(pageUrl: string, signal: AbortSignal): Promise<PageFetchResult> {
   return new Promise((resolve, reject) => {
     const m3u8Urls: string[] = []
     let resolved = false
+    /** 主文档是否已加载完成（页面加载后延迟出现的 m3u8 靠它触发及时收尾） */
+    let pageLoaded = false
+    /** 抓到地址后的延迟收尾定时器（每次新增地址重置） */
+    let finishTimer: ReturnType<typeof setTimeout> | null = null
+    /** 外部中止（新解析请求到来）监听器，收尾时注销 */
+    let abortHandler: (() => void) | null = null
     const timers = createTimerRegistry()
     const win = createFetchWindow()
     const browserSession = win.webContents.session
 
+    /**
+     * 已抓到地址后的延迟收尾：每次新增地址重置计时，等同批请求全部到齐。
+     * 仅在页面已加载完成后生效，修复「加载完成 4 秒后才出现 m3u8 只能等到 35 秒超时」的慢路径。
+     */
+    const scheduleSucceedSoon = (): void => {
+      if (resolved) { return }
+      if (finishTimer) { clearTimeout(finishTimer) }
+      finishTimer = setTimeout(() => {
+        finishTimer = null
+        if (!resolved) {
+          void succeed()
+        }
+      }, EXTRA_WAIT_MS)
+    }
+
     const collectUrl = (url: string): void => {
-      if (!m3u8Urls.includes(url)) {
-        m3u8Urls.push(url)
+      if (m3u8Urls.includes(url)) {
+        return
+      }
+      m3u8Urls.push(url)
+      if (pageLoaded) {
+        scheduleSucceedSoon()
       }
     }
 
@@ -274,19 +335,30 @@ function fetchPageOnce(pageUrl: string): Promise<PageFetchResult> {
     /** 唯一收尾出口：清定时器、注销请求监听、销毁窗口（幂等） */
     const cleanup = (): void => {
       timers.clearAll()
+      if (finishTimer) {
+        clearTimeout(finishTimer)
+        finishTimer = null
+      }
+      if (abortHandler) {
+        signal.removeEventListener('abort', abortHandler)
+        abortHandler = null
+      }
       detachM3u8Listener()
       if (!win.isDestroyed()) {
         try { win.destroy() } catch { /* ignore */ }
       }
     }
 
-    /** 成功出口 */
+    /**
+     * 成功出口：先清理再读 Cookie。
+     * 清理必须同步完成，避免等待 Cookie 期间被新解析注册的监听器又被旧请求的 cleanup 注销。
+     */
     const succeed = async (): Promise<void> => {
       if (resolved) { return }
       resolved = true
       const title = readWindowTitle(win)
-      const cookies = await extractSessionCookies(browserSession)
       cleanup()
+      const cookies = await extractSessionCookies(browserSession)
       resolve({
         m3u8Urls: [...new Set(m3u8Urls)],
         pageTitle: title,
@@ -302,6 +374,16 @@ function fetchPageOnce(pageUrl: string): Promise<PageFetchResult> {
       cleanup()
       reject(fetchError(message, retryable))
     }
+
+    // 被新的解析请求取代：立即结束本次尝试（不重试）
+    if (signal.aborted) {
+      fail('解析已被新的解析请求取代', false)
+      return
+    }
+    abortHandler = (): void => {
+      fail('解析已被新的解析请求取代', false)
+    }
+    signal.addEventListener('abort', abortHandler, { once: true })
 
     // ─── 本次尝试的总超时 ───
     timers.later(ATTEMPT_TIMEOUT_MS, () => {
@@ -332,6 +414,7 @@ function fetchPageOnce(pageUrl: string): Promise<PageFetchResult> {
 
     win.webContents.on('did-finish-load', () => {
       if (resolved) { return }
+      pageLoaded = true
       // 验证页不安排收尾，等它自行跳转到真实页面（跳转后会再次触发本事件）；
       // 已抓到地址时不再按验证页处理，避免无谓地拖到总超时
       if (m3u8Urls.length === 0 && isChallengeTitle(readWindowTitle(win))) {
@@ -380,6 +463,11 @@ function fetchPageOnce(pageUrl: string): Promise<PageFetchResult> {
     win.loadURL(pageUrl, {
       httpReferrer: new URL(pageUrl).origin + '/'
     }).catch((err: Error) => {
+      // 页面被重定向或脚本跳转打断时 loadURL 会以 ERR_ABORTED(-3) 拒绝，
+      // 真正结果由 did-finish-load / did-fail-load 决定，不能在这里判失败
+      if (isNavigationAborted(err)) {
+        return
+      }
       fail(`无法加载页面: ${err.message}`, true)
     })
   })
