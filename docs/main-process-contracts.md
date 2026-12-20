@@ -62,6 +62,7 @@
 | `speed` | string? | **展示用文案，单位由生产方决定**（转码 `1.5x`、下载/加解密 `12.3 MB/s`、TTS `2.0 文件/秒`）。禁止在展示层换算 |
 | `etaSeconds` | number? | **剩余秒数**，未知时省略；展示层格式化为 `剩余 m:ss`。禁止把"已处理时间码"塞进来（第八批修过的用户可见错误） |
 | `phase` | string? | 阶段文案（`生成调色板...` / `转码中...` / `merge`） |
+| `indeterminate` | boolean? | 不确定进度阶段（如 GIF 第一遍 palettegen 无百分比输出）：为 `true` 时展示层改用循环进度条并显示 `phase`，忽略 `percent` |
 
 **两套 eta 契约不要混**：`operation:progress` 是数值秒（瞬时）；下载队列持久化的 `QueueItem.progress.eta` 是格式化字符串（要落 `download-queue.json`，改数值需迁移存量文件）。
 

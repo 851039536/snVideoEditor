@@ -242,6 +242,8 @@ export interface ProgressCallback {
     etaSeconds?: number
     /** 阶段文案（如「转码中...」） */
     phase?: string
+    /** 不确定进度阶段（无百分比输出，展示层改用循环进度条） */
+    indeterminate?: boolean
     currentFileName?: string
   }): void
 }

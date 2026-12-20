@@ -39,6 +39,8 @@ export interface ProgressInfo {
   etaSeconds?: number
   /** 阶段文案（如「生成调色板...」「转码中...」），无阶段时省略 */
   phase?: string
+  /** 不确定进度阶段（如 GIF 调色板生成无百分比输出）：展示层改用循环进度条 */
+  indeterminate?: boolean
   currentFileName?: string
 }
 

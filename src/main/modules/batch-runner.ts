@@ -10,6 +10,10 @@ export type BatchProgressPayload = {
   speed?: string
   /** 剩余时间（秒） */
   etaSeconds?: number
+  /** 阶段文案 */
+  phase?: string
+  /** 不确定进度阶段（无百分比输出） */
+  indeterminate?: boolean
 }
 
 /** emit 的输入：完整进度事件（需要自行指定序号，如 TTS 按耗时估算） */

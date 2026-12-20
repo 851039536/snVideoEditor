@@ -33,10 +33,15 @@ const statusText = computed((): string => {
   return '准备中...'
 })
 
+/** 不确定进度阶段（如 GIF 调色板生成）：无百分比输出，展示层改用循环进度条 */
+const indeterminate = computed((): boolean => {
+  return store.isProcessing && store.progress?.indeterminate === true
+})
+
 /** 剩余时间展示：主进程给的是秒数，展示层统一格式化；未知时显示占位 */
 const etaText = computed((): string => {
   const info = store.progress
-  if (!info || !store.isProcessing) {
+  if (!info || !store.isProcessing || indeterminate.value) {
     return ''
   }
   if (info.etaSeconds === undefined) {
@@ -72,11 +77,16 @@ const etaText = computed((): string => {
       <!-- Progress Bar -->
       <div class="relative h-2 bg-bg-tertiary rounded-full overflow-hidden mb-3">
         <div
-          class="absolute top-0 left-0 h-full rounded-full transition-all duration-500 ease-out"
-          :class="store.isProcessing
-            ? 'bg-gradient-to-r from-accent-blue to-accent-purple'
-            : 'bg-success'"
-          :style="{ width: `${store.percent}%` }"
+          class="absolute top-0 left-0 h-full rounded-full"
+          :class="indeterminate
+            ? 'progress-indeterminate bg-gradient-to-r from-accent-blue to-accent-purple'
+            : [
+                'transition-all duration-500 ease-out',
+                store.isProcessing
+                  ? 'bg-gradient-to-r from-accent-blue to-accent-purple'
+                  : 'bg-success'
+              ]"
+          :style="indeterminate ? undefined : { width: `${store.percent}%` }"
         >
           <div
             v-if="store.isProcessing"
@@ -87,7 +97,7 @@ const etaText = computed((): string => {
 
       <!-- Details -->
       <div class="flex items-center justify-between text-xs text-text-secondary">
-        <span>{{ store.percent }}%</span>
+        <span>{{ indeterminate ? (store.progress?.phase || '处理中...') : `${store.percent}%` }}</span>
         <div class="flex items-center gap-4">
           <span v-if="store.totalFiles > 1">
             文件 {{ store.currentFile }}/{{ store.totalFiles }}
@@ -95,7 +105,7 @@ const etaText = computed((): string => {
               {{ store.progress.currentFileName }}
             </span>
           </span>
-          <span>{{ store.progress?.speed }}</span>
+          <span v-if="!indeterminate">{{ store.progress?.speed }}</span>
           <span v-if="etaText">{{ etaText }}</span>
         </div>
       </div>

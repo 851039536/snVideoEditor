@@ -78,20 +78,24 @@ export async function convertToGif(opts: GifOptions): Promise<boolean> {
 
   const palettePath = path.join(path.dirname(opts.output), `_gif_palette_${Date.now()}.png`)
 
+  // 第一遍 palettegen 只输出单张图片，ffmpeg 不产生进度行，标记为不确定进度阶段
   opts.onProgress?.({
     percent: 5,
     currentFile: 1,
     totalFiles: 1,
-    speed: '生成调色板...'
+    speed: '生成调色板...',
+    phase: '生成调色板...',
+    indeterminate: true
   })
 
   try {
     // 第一遍：生成调色板（setpts 先于 fps，保证帧采样基于变速后时间轴）；
-    // -update 1 明确单图输出，避免新版 ffmpeg 对无序列模式的图片文件名报错
+    // -update 1 明确单图输出，避免新版 ffmpeg 对无序列模式的图片文件名报错；-an 跳过音频解码
     const paletteResult = await runFfmpeg({
       args: [
         ...trimArgs,
         '-i', opts.input,
+        '-an',
         '-vf', `${baseFilter},palettegen=stats_mode=${q.statsMode}`,
         '-update', '1',
         '-y',
@@ -123,6 +127,7 @@ export async function convertToGif(opts: GifOptions): Promise<boolean> {
       args: [
         ...trimArgs,
         '-i', opts.input,
+        '-an',
         '-i', palettePath,
         '-lavfi', `${baseFilter} [x]; [x][1:v] paletteuse=dither=${q.dither}`,
         '-loop', String(opts.loop),

@@ -136,6 +136,17 @@
       transform: translateY(0);
     }
   }
+
+  /* 不确定进度条：无百分比输出的等待阶段循环滑动 */
+  @keyframes progressIndeterminate {
+    from {
+      transform: translateX(-120%);
+    }
+
+    to {
+      transform: translateX(350%);
+    }
+  }
 }
 
 @layer components {
@@ -234,6 +245,12 @@
     font-weight: 600;
     letter-spacing: 0.04em;
     color: var(--color-text-muted);
+  }
+
+  /* 不确定进度条滑块：占轨道 40%，在循环动画中横向扫过 */
+  .progress-indeterminate {
+    width: 40%;
+    animation: progressIndeterminate 1.4s ease-in-out infinite;
   }
 
   .section-title {
