@@ -7,6 +7,8 @@ import { VIDEO_EXTENSIONS_DOTTED } from '@shared/mediaExt'
 const props = withDefaults(defineProps<{
   acceptedExtensions?: readonly string[]
   customSelectFunc?: (() => Promise<string[]>) | null
+  /** 覆盖底部提示文案（如「或点击选择文件 · 支持…」）；不传时按扩展名白名单枚举格式 */
+  hint?: string
 }>(), {
   acceptedExtensions: (): readonly string[] => VIDEO_EXTENSIONS_DOTTED,
   customSelectFunc: null
@@ -107,7 +109,7 @@ async function handleClick(): Promise<void> {
         拖拽视频文件到此处
       </p>
       <p class="text-text-secondary text-sm">
-        或点击选择文件 · 支持 {{ acceptedExtsText }}
+        {{ hint || `或点击选择文件 · 支持 ${acceptedExtsText}` }}
       </p>
     </div>
   </div>

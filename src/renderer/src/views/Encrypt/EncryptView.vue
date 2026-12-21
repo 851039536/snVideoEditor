@@ -316,7 +316,11 @@ onUnmounted(() => {
     <div class="page-grid">
       <!-- Left: File Area -->
       <div class="space-y-3">
-        <FileDropZone @files-selected="addFiles" :accepted-extensions="PLAYER_EXTENSIONS_DOTTED" />
+        <FileDropZone
+          @files-selected="addFiles"
+          :accepted-extensions="PLAYER_EXTENSIONS_DOTTED"
+          hint="或点击选择文件 · 支持常见视频格式与 .enc 加密文件"
+        />
 
         <!-- Directory Scan Button -->
         <button
