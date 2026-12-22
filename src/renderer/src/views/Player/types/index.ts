@@ -6,6 +6,12 @@ export interface PlayerEntry {
   isEncrypted: boolean;
   meta: VideoMeta | null;
   tempPath: string | null;
+  /** 列表显示名称；加密文件已解锁时来自 v3 名称元数据，否则为容器文件名 */
+  displayName: string;
+  /** v3 文件头密钥模式；尚未检查时为 null */
+  keyMode: 'default' | 'password' | null;
+  /** 名称槽尚未通过认证（自定义密码未输入或名称信息损坏） */
+  nameLocked: boolean;
 }
 
 export interface ScreenshotMarker {

@@ -6,6 +6,7 @@ import { formatSize } from '@shared/format'
 import { secondsToHMS } from '@shared/time'
 import { VIDEO_EXTENSIONS, AUDIO_EXTENSIONS, TEXT_EXTENSIONS, ENCRYPTED_EXTENSION } from '@shared/mediaExt'
 import { createLogger } from './logger'
+import { findAvailableOutputPath, readV3FileInfo } from './crypto-v3-files'
 import type { FileInfo } from '@shared/models'
 
 const logger = createLogger('file')
@@ -215,24 +216,30 @@ export function scanTextFiles(dirPath: string): string[] {
 }
 
 /**
- * 生成加密 / 解密的输出路径
+ * 生成加密 / 解密的输出路径。
+ * 加密输出沿用源文件名加 `.enc`；解密输出只取 v3 名称元数据（清洗后），
+ * 自定义密码尚未提供时返回空串，调用方必须先让用户输入密码解锁名称。
  */
-export function generateCryptoOutputPath(inputPath: string, isEncrypt: boolean): string {
+export async function generateCryptoOutputPath(
+  inputPath: string,
+  isEncrypt: boolean,
+  password?: string
+): Promise<string> {
   const dir = path.dirname(inputPath)
   const ext = path.extname(inputPath)
   const name = path.basename(inputPath, ext)
 
   if (isEncrypt) {
     return path.join(dir, `${name}${ext}.${ENCRYPTED_EXTENSION}`)
-  } else {
-    // 有 .enc 后缀时去掉它
-    if (ext.toLowerCase() === `.${ENCRYPTED_EXTENSION}`) {
-      // 需要取 .enc 之前的原始扩展名，直接截断即可
-      const baseName = path.basename(inputPath, ext)
-      return path.join(dir, baseName)
-    }
-    return path.join(dir, `${name}_decrypted${ext}`)
   }
+  const info = readV3FileInfo(inputPath, password)
+  if (!info.supported) {
+    throw new Error(info.error ?? '不是受支持的 SN 加密文件 v3')
+  }
+  if (!info.nameAvailable || !info.displayName || !info.mediaExtension) {
+    return ''
+  }
+  return findAvailableOutputPath(dir, info.displayName, info.mediaExtension)
 }
 
 /** 格式化文件大小为人类可读字符串（主进程 2 位小数口径，实现见 @shared/format） */

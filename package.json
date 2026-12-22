@@ -1,6 +1,6 @@
 {
   "name": "sn-video-editor",
-  "version": "1.2.4",
+  "version": "1.3.0",
   "author": "SN Video Editor",
   "description": "SN Video Editor - 模块化视频编辑桌面工具",
   "main": "./out/main/index.js",
@@ -11,6 +11,7 @@
     "typecheck": "npm run typecheck:web && npm run typecheck:node",
     "typecheck:web": "vue-tsc --noEmit -p tsconfig.web.json",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json",
+    "test:crypto": "node --test tests/crypto-v3.test.cjs",
     "sync:check": "node scripts/check-crypto-sync.mjs",
     "postinstall": "electron-builder install-app-deps",
     "build:win": "npm run build && electron-builder --win",

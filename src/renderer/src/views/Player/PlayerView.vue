@@ -112,7 +112,7 @@ const videoSrc = computed((): string => {
 });
 
 const currentFileName = computed((): string => {
-  return currentFile.value ? getFileName(currentFile.value.path) : '';
+  return currentFile.value ? (currentFile.value.displayName || getFileName(currentFile.value.path)) : '';
 });
 
 const currentFileSize = computed((): string => {
@@ -429,7 +429,15 @@ function addFiles(paths: string[]): void {
       continue;
     }
     existing.add(p);
-    toAdd.push({ path: p, isEncrypted: isEncryptedFile(p), meta: null, tempPath: null });
+    toAdd.push({
+      path: p,
+      isEncrypted: isEncryptedFile(p),
+      meta: null,
+      tempPath: null,
+      displayName: getFileName(p),
+      keyMode: null,
+      nameLocked: isEncryptedFile(p)
+    });
   }
   if (toAdd.length > 0) {
     files.value.push(...toAdd);
@@ -557,13 +565,32 @@ async function loadMeta(entry: PlayerEntry): Promise<void> {
   entry.meta = meta as VideoMeta;
 }
 
+/** 只读 v3 文件头：默认密钥自动带出显示名称，自定义密码文件保持锁定 */
+async function loadEncryptedInfo(entry: PlayerEntry): Promise<void> {
+  if (!entry.isEncrypted) {
+    return;
+  }
+  const info = await window.electronAPI.inspectEncryptedFile(entry.path);
+  entry.keyMode = info.supported ? info.keyMode ?? null : null;
+  if (info.supported && info.nameAvailable && info.displayName) {
+    entry.displayName = info.displayName;
+    entry.nameLocked = false;
+  } else {
+    entry.nameLocked = true;
+  }
+}
+
 async function loadAllMeta(): Promise<void> {
   const pending = files.value.filter((e) => !e.isEncrypted && !e.meta);
-  if (pending.length === 0) {
+  const encryptedPending = files.value.filter((e) => e.isEncrypted && e.keyMode === null);
+  if (pending.length === 0 && encryptedPending.length === 0) {
     return;
   }
   const limit = pLimit(4);
-  const results = await Promise.allSettled(pending.map((entry) => limit(() => loadMeta(entry))));
+  const results = await Promise.allSettled([
+    ...pending.map((entry) => limit(() => loadMeta(entry))),
+    ...encryptedPending.map((entry) => limit(() => loadEncryptedInfo(entry)))
+  ]);
   const failed = results.filter((r) => r.status === 'rejected').length;
   if (failed > 0) {
     errorMsg.value = `${failed} 个文件元数据加载失败`;
@@ -614,7 +641,20 @@ async function playFile(index: number): Promise<void> {
   if (file.isEncrypted) {
     if (file.tempPath) {
       await startPlayback();
-    } else if (autoDecrypt.value) {
+      return;
+    }
+    if (file.keyMode === null) {
+      try {
+        await loadEncryptedInfo(file);
+      } catch (_e) {
+        // 下方统一提示不支持或文件头读取失败
+      }
+    }
+    if (file.keyMode === null) {
+      errorMsg.value = '不支持的加密文件格式：仅支持 SN 加密文件 v3';
+      return;
+    }
+    if (file.keyMode === 'default' && autoDecrypt.value) {
       await decryptAndPlay(file, DEFAULT_ENCRYPT_KEY);
     } else {
       openPasswordModal(file);
@@ -624,7 +664,7 @@ async function playFile(index: number): Promise<void> {
       try {
         await loadMeta(file);
       } catch (_e) {
-        errorMsg.value = `文件元数据加载失败: ${getFileName(file.path)}`;
+        errorMsg.value = `文件元数据加载失败: ${file.displayName || getFileName(file.path)}`;
         return;
       }
     }
@@ -749,7 +789,7 @@ onUnmounted(async (): Promise<void> => {
                 ? 'bg-accent-blue/10 border-accent-blue/30 text-accent-blue hover:bg-accent-blue/20'
                 : 'bg-bg-tertiary/60 border-bg-tertiary text-text-muted hover:bg-bg-tertiary'
             "
-            :title="autoDecrypt ? '加密视频自动使用内置密钥解密' : '加密视频需手动输入密码'"
+            :title="autoDecrypt ? '默认密钥加密视频自动解密；自定义密码始终需要输入' : '加密视频需手动输入密码'"
           >
             <LockKeyholeOpen v-if="autoDecrypt" :size="13" />
             <Lock v-else :size="13" />
@@ -832,7 +872,11 @@ onUnmounted(async (): Promise<void> => {
                 <FileVideo v-else :size="28" class="mx-auto mb-2 opacity-30" />
                 <p class="text-sm">
                   {{
-                    currentFile.isEncrypted ? (autoDecrypt ? '正在自动解密...' : '加密视频需输入密码') : '准备播放...'
+                    currentFile.isEncrypted
+                      ? (currentFile.keyMode === 'password'
+                          ? '该文件使用自定义密码'
+                          : (autoDecrypt ? '正在自动解密...' : '加密视频需输入密码'))
+                      : '准备播放...'
                   }}
                 </p>
               </div>
@@ -901,7 +945,7 @@ onUnmounted(async (): Promise<void> => {
     <!-- Password Modal -->
     <PasswordModal
       :show="showPasswordModal"
-      :file-name="decryptingFile ? getFileName(decryptingFile.path) : ''"
+      :file-name="decryptingFile ? (decryptingFile.displayName || getFileName(decryptingFile.path)) : ''"
       @confirm="confirmDecrypt"
       @cancel="cancelDecrypt"
     />

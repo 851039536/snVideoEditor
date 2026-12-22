@@ -28,8 +28,8 @@ watch(
 );
 
 function handleConfirm(): void {
-  if (passwordInput.value.length < 4) {
-    passwordError.value = '密码至少需要4个字符';
+  if (!passwordInput.value) {
+    passwordError.value = '请输入解密密码';
     return;
   }
   passwordError.value = '';
@@ -64,7 +64,7 @@ function handleCancel(): void {
         <input
           v-model="passwordInput"
           type="password"
-          placeholder="输入解密密码（至少4位）"
+          placeholder="输入解密密码"
           class="input-base w-full mb-2"
           @keyup.enter="handleConfirm"
         />
@@ -75,7 +75,7 @@ function handleCancel(): void {
           <button @click="handleCancel" class="btn-secondary text-xs">取消</button>
           <button
             @click="handleConfirm"
-            :disabled="passwordInput.length < 4"
+            :disabled="!passwordInput"
             class="px-4 py-2 rounded-lg bg-gradient-to-r from-accent-blue to-accent-purple text-white text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
           >
             解密并播放

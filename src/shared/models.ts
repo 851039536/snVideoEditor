@@ -94,3 +94,36 @@ export interface QueueStatusDTO {
   activeIds: string[]
   concurrency: number
 }
+
+/** v3 加密文件的密钥模式：0 默认密钥、1 自定义密码 */
+export type EncryptedKeyMode = 'default' | 'password'
+
+/** 加密文件检查结果（列表、预览与解锁名称共用） */
+export interface EncryptedFileInfo {
+  /** 是否为可识别的 SN 加密文件 v3（旧 v2 等其他输入一律为 false） */
+  supported: boolean
+  /** 不支持或解析失败时的稳定错误码/可读原因 */
+  errorCode?: string
+  error?: string
+  keyMode?: EncryptedKeyMode
+  mediaExtension?: string
+  plaintextSize?: number
+  fileId?: string
+  /** 只有名称槽通过 GCM 认证并在当前密码下解出时才给出 */
+  displayName?: string | null
+  nameAvailable?: boolean
+}
+
+/** 解密到文件后的结果（输出名来自名称元数据并经清洗） */
+export interface DecryptedFileResult {
+  outputPath: string
+  displayName: string
+}
+
+/** 更新名称槽后的结果（generation 与新槽序号可用于确认只写了另一个槽） */
+export interface RenamedDisplayNameInfo {
+  displayName: string
+  generation: number
+  slotIndex: number
+  createdAtMs: number
+}

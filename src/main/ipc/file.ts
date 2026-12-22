@@ -65,8 +65,13 @@ export function registerFileHandlers(): void {
     return selectAudioFiles();
   });
 
-  ipcMain.handle('file:generateCryptoOutputPath', async (_event, inputPath: string, isEncrypt: boolean) => {
-    return generateCryptoOutputPath(inputPath, isEncrypt);
+  ipcMain.handle('file:generateCryptoOutputPath', async (
+    _event,
+    inputPath: string,
+    isEncrypt: boolean,
+    password?: string
+  ) => {
+    return generateCryptoOutputPath(inputPath, isEncrypt, password);
   });
 
   ipcMain.handle('file:formatFileSize', async (_event, bytes: number) => {

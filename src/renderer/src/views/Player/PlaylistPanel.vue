@@ -43,7 +43,7 @@ const filteredFiles = computed((): { file: PlayerEntry; idx: number }[] => {
   if (!q) {
     return mapped;
   }
-  return mapped.filter(({ file }) => getFileName(file.path).toLowerCase().includes(q));
+  return mapped.filter(({ file }) => (file.displayName || getFileName(file.path)).toLowerCase().includes(q));
 });
 
 function onDragStart(index: number, event: DragEvent): void {
@@ -241,11 +241,13 @@ async function selectPlayerFiles(): Promise<string[]> {
                 class="text-xs truncate font-medium"
                 :class="idx === currentIndex ? 'text-accent-blue' : 'text-text-primary'"
               >
-                {{ getFileName(file.path) }}
+                {{ file.displayName || getFileName(file.path) }}
               </p>
             </div>
             <p class="text-[10px] text-text-muted mt-0.5 truncate">
-              <template v-if="file.isEncrypted"> 加密视频{{ file.tempPath ? ' · 已解密' : '' }} </template>
+              <template v-if="file.isEncrypted">
+                加密视频{{ file.tempPath ? ' · 已解密' : (file.keyMode === 'password' ? ' · 需要密码' : '') }}
+              </template>
               <template v-else-if="file.meta">
                 {{ file.meta.codec?.toUpperCase() || '未知' }}
                 {{ file.meta.width }}×{{ file.meta.height }} · {{ formatSize(file.meta.size) }}

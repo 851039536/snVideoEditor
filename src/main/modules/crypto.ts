@@ -1,16 +1,25 @@
-// AES-256-CTR 文件加密/解密模块（流式处理，支持取消、原子写入与批量操作）
+// SN 加密文件 v3 主进程接入：进度、取消、批量与名称元数据 IPC 支持
 
-import * as crypto from 'crypto'
 import * as fs from 'fs'
-import * as path from 'path'
-import { pipeline } from 'stream/promises'
 import { formatSpeed } from '@shared/format'
 import { runBatch } from './batch-runner'
 import { createLogger } from './logger'
-import { AppError } from './errors'
+import { AppError, toMessage } from './errors'
+import { EncryptedFormatError } from './crypto-v3'
+import {
+  decryptV3File,
+  encryptV3File,
+  readV3FileInfo,
+  renameV3DisplayName
+} from './crypto-v3-files'
+import type { DecryptedFileResult, EncryptedFileInfo } from '@shared/models'
 import type { BatchResult } from '@shared/batch'
 
 const logger = createLogger('crypto')
+
+const PROGRESS_INTERVAL_MS = 100
+const SPEED_WINDOW_MS = 2000
+const HEADER_LENGTH_BYTES = 4096
 
 export interface CryptoProgressCallback {
   (data: {
@@ -25,31 +34,37 @@ export interface CryptoProgressCallback {
   }): void
 }
 
-export interface CryptoOptions {
+export interface EncryptCryptoOptions {
   input: string
+  /** 最终输出 `.enc` 路径 */
   output: string
   password: string
+  /** 名称元数据；默认取源文件名 */
+  displayName?: string
   onProgress?: CryptoProgressCallback
-  /** 外部取消信号；提供时由调用方管理取消，不注册为全局活动操作 */
   signal?: AbortSignal
 }
 
-export interface BatchCryptoOptions {
-  files: { input: string; output: string }[]
+export interface DecryptCryptoOptions {
+  input: string
+  /** 输出目录；文件名只由 v3 名称元数据清洗后得到，不覆盖已有文件 */
+  outputDir: string
+  password: string
+  onProgress?: CryptoProgressCallback
+  signal?: AbortSignal
+}
+
+export interface BatchEncryptCryptoOptions {
+  files: { input: string; output: string; displayName?: string }[]
   password: string
   onProgress?: CryptoProgressCallback
 }
 
-const ALGORITHM = 'aes-256-ctr'
-const FORMAT_VERSION_V2 = 0x02
-const PBKDF2_ITERATIONS = 10
-const HEADER_LENGTH = 64 // v2: 16B IV + 16B salt + 1B version + 31B reserved
-const CHUNK_SIZE = 256 * 1024 // 256KB 分块，兼顾吞吐与事件循环响应
-const PART_SUFFIX = '.part'
-const PROGRESS_INTERVAL_MS = 100
-const SPEED_WINDOW_MS = 2000
-
-// ─── 取消支持 ────────────────────────────────────────────────────────────────
+export interface BatchDecryptCryptoOptions {
+  files: { input: string; outputDir: string }[]
+  password: string
+  onProgress?: CryptoProgressCallback
+}
 
 /** 当前由本模块注册的取消控制器；批量操作共用一个。 */
 let activeController: AbortController | null = null
@@ -61,16 +76,14 @@ export function cancelCryptoOperation(): void {
 }
 
 /** 注册并执行一个可全局取消的操作；外部传入 signal 时由调用方管理。 */
-async function runWithCancellation(
+async function runWithCancellation<T>(
   externalSignal: AbortSignal | undefined,
-  run: (signal: AbortSignal) => Promise<boolean>
-): Promise<boolean> {
+  run: (signal: AbortSignal) => Promise<T>
+): Promise<T> {
   if (externalSignal) {
-    return externalSignal.aborted ? false : run(externalSignal)
+    return run(externalSignal)
   }
   if (activeController) {
-    // 操作锁应保证不会并发；兜底避免覆盖正在运行的操作。
-    // 与 lock.ts 语义一致：抛错（不排队、不静默返回 false），否则界面只会看到"取消"
     throw new AppError('另一个加解密操作正在进行，请等待其完成后再试', { code: 'OPERATION_BUSY' })
   }
   const controller = new AbortController()
@@ -82,13 +95,6 @@ async function runWithCancellation(
       activeController = null
     }
   }
-}
-
-// ─── 工具函数 ────────────────────────────────────────────────────────────────
-
-/** PBKDF2 派生 32 字节密钥 */
-function deriveKey(password: string, salt: Buffer): Buffer {
-  return crypto.pbkdf2Sync(password, salt, PBKDF2_ITERATIONS, 32, 'sha256')
 }
 
 /** 安全触发进度回调，避免 UI/IPC 异常中断加解密 */
@@ -106,10 +112,7 @@ function emitProgress(
   }
 }
 
-/**
- * 进度上报器：按时间节流，并用最近窗口内的字节数计算瞬时速率与 ETA。
- * 窗口无有效样本时回退为“计算中...”。
- */
+/** 进度上报器：按时间节流，并用最近窗口内的字节数计算瞬时速率与 ETA。 */
 function createProgressReporter(
   totalSize: number,
   onProgress?: CryptoProgressCallback
@@ -150,206 +153,140 @@ function createProgressReporter(
   }
 }
 
-/** 删除未完成的 .part 输出，避免留下半截文件 */
-async function removePartFile(partPath: string): Promise<void> {
-  try {
-    await fs.promises.rm(partPath, { force: true })
-  } catch (e) {
-    // 清理失败不覆盖原始错误，但要留痕（SN_DEBUG=1 可见）
-    logger.debug('删除 .part 文件失败：', partPath, e)
+/** 将格式/IO 错误归一为用户可读的 AppError，保留稳定 code */
+function toCryptoAppError(error: unknown, label: string): AppError {
+  if (error instanceof AppError) {
+    return error
   }
+  if (error instanceof EncryptedFormatError) {
+    const code =
+      error.code === 'INVALID_PASSWORD'
+        ? 'INVALID_PASSWORD'
+        : error.code === 'OUTPUT_EXISTS'
+          ? 'OUTPUT_EXISTS'
+          : 'UNSUPPORTED_CRYPTO_FORMAT'
+    return new AppError(`${label}: ${error.message}`, { code, cause: error })
+  }
+  if (error instanceof Error && error.name === 'AbortError') {
+    return new AppError('操作已取消', { code: 'CRYPTO_FAILED', cause: error })
+  }
+  return new AppError(`${label}: ${toMessage(error)}`, { code: 'CRYPTO_FAILED', cause: error })
 }
 
-// ─── 通用流式管道 ────────────────────────────────────────────────────────────
-
-/** 流式加/解密通用管道：先写 .part，成功后原子 rename 到目标路径 */
-async function streamCrypto(opts: {
-  inputStream: fs.ReadStream
-  outputStream: fs.WriteStream
-  transform: crypto.Cipheriv | crypto.Decipheriv
-  totalSize: number
-  onProgress?: CryptoProgressCallback
-  errorLabel: string
-  signal: AbortSignal
-  partPath: string
-  finalPath: string
-}): Promise<boolean> {
-  const { inputStream, outputStream, transform, totalSize, onProgress, errorLabel, signal, partPath, finalPath } = opts
-  const report = createProgressReporter(totalSize, onProgress)
-
-  inputStream.on('data', (chunk: Buffer) => {
-    report(chunk.length)
+function emitDone(onProgress: CryptoProgressCallback | undefined): void {
+  emitProgress(onProgress, {
+    percent: 100,
+    currentFile: 1,
+    totalFiles: 1,
+    speed: '完成',
+    etaSeconds: 0
   })
-
-  try {
-    await pipeline(inputStream, transform, outputStream, { signal })
-    if (signal.aborted) {
-      await removePartFile(partPath)
-      return false
-    }
-    await fs.promises.rename(partPath, finalPath)
-    emitProgress(onProgress, {
-      percent: 100,
-      currentFile: 1,
-      totalFiles: 1,
-      speed: '完成',
-      etaSeconds: 0
-    })
-    return true
-  } catch (e) {
-    await removePartFile(partPath)
-    if (signal.aborted) {
-      return false
-    }
-    const message = e instanceof Error ? e.message : String(e)
-    throw new Error(`${errorLabel}: ${message}`)
-  }
 }
 
-// ─── 加密 ────────────────────────────────────────────────────────────────────
-
-async function encryptFileCore(opts: CryptoOptions, signal: AbortSignal): Promise<boolean> {
+async function encryptFileCore(
+  opts: EncryptCryptoOptions,
+  signal: AbortSignal
+): Promise<boolean> {
   if (signal.aborted) {
     return false
   }
   if (!fs.existsSync(opts.input)) {
-    throw new Error(`输入文件不存在: ${opts.input}`)
+    throw new AppError(`输入文件不存在: ${opts.input}`, { code: 'INVALID_INPUT' })
   }
   if (!opts.password) {
-    throw new Error('密码不能为空')
+    throw new AppError('密码不能为空', { code: 'INVALID_INPUT' })
   }
-
-  const inputPath = path.resolve(opts.input)
-  const finalPath = path.resolve(opts.output)
-  if (inputPath === finalPath) {
-    throw new Error('输入和输出不能是同一个文件')
+  let totalSize = 0
+  try {
+    totalSize = fs.statSync(opts.input).size
+  } catch {
+    totalSize = 0
   }
-
-  const stat = fs.statSync(inputPath)
-  const salt = crypto.randomBytes(16)
-  const iv = crypto.randomBytes(16)
-  const key = deriveKey(opts.password, salt)
-  const cipher = crypto.createCipheriv(ALGORITHM, key, iv)
-
-  // 写入文件头：IV + Salt + version + reserved
-  const header = Buffer.alloc(HEADER_LENGTH)
-  iv.copy(header, 0)
-  salt.copy(header, 16)
-  header.writeUInt8(FORMAT_VERSION_V2, 32)
-
-  const partPath = `${finalPath}${PART_SUFFIX}`
-  const inputStream = fs.createReadStream(inputPath, { highWaterMark: CHUNK_SIZE })
-  const outputStream = fs.createWriteStream(partPath)
-  outputStream.write(header)
-
-  return streamCrypto({
-    inputStream,
-    outputStream,
-    transform: cipher,
-    totalSize: stat.size,
-    onProgress: opts.onProgress,
-    errorLabel: '加密失败',
-    signal,
-    partPath,
-    finalPath
-  })
+  const report = createProgressReporter(totalSize, opts.onProgress)
+  try {
+    await encryptV3File({
+      inputPath: opts.input,
+      outputPath: opts.output,
+      password: opts.password,
+      ...(opts.displayName !== undefined ? { displayName: opts.displayName } : {}),
+      signal,
+      onProgress: report
+    })
+    emitDone(opts.onProgress)
+    return true
+  } catch (error) {
+    if (signal.aborted) {
+      return false
+    }
+    logger.debug('v3 加密失败：', opts.input, toMessage(error))
+    throw toCryptoAppError(error, '加密失败')
+  }
 }
 
-/** 加密单个文件（AES-256-CTR 流式，原子写入） */
-export function encryptFile(opts: CryptoOptions): Promise<boolean> {
+/** 加密单个文件：只写 SN 加密文件 v3，不覆盖已有输出。 */
+export function encryptFile(opts: EncryptCryptoOptions): Promise<boolean> {
   return runWithCancellation(opts.signal, (signal) => encryptFileCore(opts, signal))
 }
 
-// ─── 解密 ────────────────────────────────────────────────────────────────────
-
-async function decryptFileCore(opts: CryptoOptions, signal: AbortSignal): Promise<boolean> {
+async function decryptFileCore(
+  opts: DecryptCryptoOptions,
+  signal: AbortSignal
+): Promise<DecryptedFileResult | null> {
   if (signal.aborted) {
-    return false
+    return null
   }
   if (!fs.existsSync(opts.input)) {
-    throw new Error(`输入文件不存在: ${opts.input}`)
+    throw new AppError(`输入文件不存在: ${opts.input}`, { code: 'INVALID_INPUT' })
   }
   if (!opts.password) {
-    throw new Error('密码不能为空')
+    throw new AppError('密码不能为空', { code: 'INVALID_INPUT' })
   }
-
-  const inputPath = path.resolve(opts.input)
-  const finalPath = path.resolve(opts.output)
-  if (inputPath === finalPath) {
-    throw new Error('输入和输出不能是同一个文件')
-  }
-
-  const stat = fs.statSync(inputPath)
-  if (stat.size < HEADER_LENGTH) {
-    throw new Error('文件格式不正确：文件太小，不包含加密头')
-  }
-
-  // 读取文件头提取 IV 和 salt
-  const headerBuf = Buffer.alloc(HEADER_LENGTH)
-  const fd = fs.openSync(inputPath, 'r')
+  let totalSize = 0
   try {
-    fs.readSync(fd, headerBuf, 0, HEADER_LENGTH, 0)
-  } finally {
-    fs.closeSync(fd)
+    totalSize = Math.max(0, fs.statSync(opts.input).size - HEADER_LENGTH_BYTES)
+  } catch {
+    totalSize = 0
   }
-
-  const iv = headerBuf.subarray(0, 16)
-  const salt = headerBuf.subarray(16, 32)
-  const version = headerBuf.readUInt8(32)
-
-  if (version !== FORMAT_VERSION_V2) {
-    throw new Error(`不支持的加密格式版本: 0x${version.toString(16)}，需要 0x${FORMAT_VERSION_V2.toString(16)}`)
+  const report = createProgressReporter(totalSize, opts.onProgress)
+  try {
+    const result = await decryptV3File({
+      inputPath: opts.input,
+      outputDir: opts.outputDir,
+      password: opts.password,
+      signal,
+      onProgress: report
+    })
+    emitDone(opts.onProgress)
+    return { outputPath: result.outputPath, displayName: result.displayName }
+  } catch (error) {
+    if (signal.aborted) {
+      return null
+    }
+    logger.debug('v3 解密失败：', opts.input, toMessage(error))
+    throw toCryptoAppError(error, '解密失败')
   }
-
-  const key = deriveKey(opts.password, salt)
-  const decipher = crypto.createDecipheriv(ALGORITHM, key, iv)
-
-  const partPath = `${finalPath}${PART_SUFFIX}`
-  const inputStream = fs.createReadStream(inputPath, {
-    highWaterMark: CHUNK_SIZE,
-    start: HEADER_LENGTH
-  })
-  const outputStream = fs.createWriteStream(partPath)
-
-  return streamCrypto({
-    inputStream,
-    outputStream,
-    transform: decipher,
-    totalSize: stat.size - HEADER_LENGTH,
-    onProgress: opts.onProgress,
-    errorLabel: '解密失败',
-    signal,
-    partPath,
-    finalPath
-  })
 }
 
-/** 解密单个文件（读取 v2 文件头还原密钥，原子写入） */
-export function decryptFile(opts: CryptoOptions): Promise<boolean> {
+/** 解密单个 v3 文件到输出目录（名称来自名称元数据，自动不覆盖）。取消时返回 null。 */
+export function decryptFile(opts: DecryptCryptoOptions): Promise<DecryptedFileResult | null> {
   return runWithCancellation(opts.signal, (signal) => decryptFileCore(opts, signal))
 }
 
-// ─── 批量处理 ────────────────────────────────────────────────────────────────
-
-/** 批量加密或解密文件；整个批次共用一个取消信号 */
-export async function batchProcessFiles(
-  isEncrypt: boolean,
-  opts: BatchCryptoOptions
-): Promise<BatchResult> {
-  const processFn = isEncrypt ? encryptFile : decryptFile
+/** 批量加密文件；整个批次共用一个取消信号。 */
+export async function batchEncryptFiles(opts: BatchEncryptCryptoOptions): Promise<BatchResult> {
   const controller = new AbortController()
   const previousController = activeController
   activeController = controller
-
   try {
     return await runBatch({
       items: opts.files,
       isCancelled: () => controller.signal.aborted,
       onProgress: opts.onProgress,
       run: (file, { report }) =>
-        processFn({
+        encryptFile({
           input: file.input,
           output: file.output,
+          ...(file.displayName !== undefined ? { displayName: file.displayName } : {}),
           password: opts.password,
           signal: controller.signal,
           onProgress: report
@@ -359,5 +296,51 @@ export async function batchProcessFiles(
     if (activeController === controller) {
       activeController = previousController
     }
+  }
+}
+
+/** 批量解密文件；每个文件的密码模式由 v3 头决定（默认密钥文件始终自动使用默认密钥）。 */
+export async function batchDecryptFiles(opts: BatchDecryptCryptoOptions): Promise<BatchResult> {
+  const controller = new AbortController()
+  const previousController = activeController
+  activeController = controller
+  try {
+    return await runBatch({
+      items: opts.files,
+      isCancelled: () => controller.signal.aborted,
+      onProgress: opts.onProgress,
+      run: async (file, { report }) => {
+        const result = await decryptFile({
+          input: file.input,
+          outputDir: file.outputDir,
+          password: opts.password,
+          signal: controller.signal,
+          onProgress: report
+        })
+        return result !== null
+      }
+    })
+  } finally {
+    if (activeController === controller) {
+      activeController = previousController
+    }
+  }
+}
+
+/** 读取 v3 文件信息；没有密码时只自动解锁默认密钥文件的显示名称。 */
+export function getEncryptedFileInfo(inputPath: string, password?: string): EncryptedFileInfo {
+  return readV3FileInfo(inputPath, password)
+}
+
+/** 只更新显示名称元数据（写另一个名称槽），不重写视频、不改文件名。 */
+export function renameEncryptedDisplayName(
+  inputPath: string,
+  password: string,
+  displayName: string
+): { displayName: string; generation: number; slotIndex: number; createdAtMs: number } {
+  try {
+    return renameV3DisplayName(inputPath, password, displayName)
+  } catch (error) {
+    throw toCryptoAppError(error, '修改显示名称失败')
   }
 }

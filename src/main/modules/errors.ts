@@ -10,6 +10,10 @@ export type AppErrorCode =
   | 'TTS_FAILED'
   | 'NETWORK_FAILED'
   | 'IO_FAILED'
+  | 'CRYPTO_FAILED'
+  | 'INVALID_PASSWORD'
+  | 'UNSUPPORTED_CRYPTO_FORMAT'
+  | 'OUTPUT_EXISTS'
 
 export interface AppErrorOptions {
   /** 错误码（内部使用，不直接展示给用户） */

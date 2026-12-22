@@ -12,7 +12,7 @@
 | 音频分割合并 | 音频精确裁剪与拼接 |
 | 视频压缩 | 智能压缩，支持 2-pass 与 GPU 编码（NVENC，失败自动回退 CPU） |
 | 视频下载 | 解析网页中的 m3u8 流并下载为 MP4，支持队列、暂停与断点续传 |
-| 加密解密 | AES-256-CTR 加密保护视频，与移动端 SnPlayer 共用同一格式 |
+| 加密解密 | SN 加密文件 v3：AES-256-CTR 内容加密 + 双 AES-256-GCM 名称槽，默认密钥与自定义密码 |
 | 视频转 GIF | 视频片段转高质量动图（调色板两遍法） |
 | 视频播放 | 播放普通视频与加密视频，含缩略图进度条、截图、播放列表 |
 | 文字转语音 | 文本批量转换为 MP3 语音（edge-tts） |
@@ -24,7 +24,7 @@
 - **桌面框架**：Electron 31 + electron-vite 2（main / preload / renderer 三进程分离）
 - **前端**：Vue 3.5（`<script setup>` + Composition API）+ TypeScript 5 + Pinia + Vue Router 4 + TailwindCSS 3
 - **视频处理**：fluent-ffmpeg + ffmpeg-static + ffprobe-static（二进制随应用分发）
-- **加密**：Node.js `crypto`，AES-256-CTR + PBKDF2-HMAC-SHA256
+- **加密**：Node.js `crypto`，SN 加密文件 v3（AES-256-CTR + AES-256-GCM 名称槽 + PBKDF2-HMAC-SHA256）
 - **图标**：lucide-vue-next（无第三方 UI 组件库）
 
 ## 快速开始
@@ -53,7 +53,8 @@ npm run build:linux  # Linux（AppImage + deb）
 | `npm run build` | 构建三进程产物 |
 | `npm run typecheck` | 类型检查，覆盖渲染端（`tsconfig.web.json`）与主进程（`tsconfig.node.json`） |
 | `npm run typecheck:web` / `typecheck:node` | 单独检查某一侧 |
-| `npm run sync:check` | 校验 `.enc` 加密契约是否与 SnPlayer 基线一致 |
+| `npm run test:crypto` | v3 格式、加解密、名称槽、篡改与范围读取的独立测试（Node 内置 test runner） |
+| `npm run sync:check` | 旧 v2 联动基线检查；SnPlayer 完成 v3 迁移前不能作为当前格式兼容证据 |
 | `npm run build:win` / `build:mac` / `build:linux` | 打包对应平台安装包 |
 
 ## 项目结构
@@ -83,15 +84,18 @@ src/
 - FFmpeg 二进制解析按「`FFMPEG_PATH` 环境变量 → npm 包 → 上级 `node_modules` → 系统 PATH」多级回退，每级都会实测 `-version` 确认可执行
 - 主进程日志写入 `userData/logs/main.log`（5MB × 3 轮转，写入前脱敏口令与主目录路径）
 
-## 加密格式（与 SnPlayer 联动）
+## 加密格式（SN 加密文件 v3）
 
-`.enc` 文件格式与移动端 [SnPlayer](https://github.com/851039536/SnPlayer) 共用，**不得单方面修改**：
+当前唯一支持的 `.enc` 格式是 **SN 加密文件 v3**，字节契约与 `fnEncryptedPlayer` 的 `docs/encrypted-file-v3.md` 同源：
 
-- 64B 文件头：`0~15` IV、`16~31` Salt、`32` 版本号 `0x02`、`33~63` 保留
-- PBKDF2-HMAC-SHA256（10 次迭代）派生 32B key，AES-256-CTR 流式加解密
-- 修改任一头字段、迭代次数或计数器语义，必须两端同批改动并跑双向回归
+- 4096 字节固定头 + 偏移 4096 起的 AES-256-CTR 视频密文（连续流，无分块头）
+- PBKDF2-HMAC-SHA256 10 次迭代一次派生 64B：前 32B 内容密钥、后 32B 名称密钥
+- 头部 `512` 与 `2304` 各有一个 1792 字节 AES-256-GCM 名称槽；改显示名只写另一个槽（generation+1、fsync），不重写视频
+- 默认密钥文件的名称自动可读；自定义密码文件必须输入密码后才能读出名称
+- 解密输出名取自名称元数据并清洗不可信文本；同名自动加 ` (n)`，绝不覆盖
+- 旧 v2 头、保留区媒体代码与旧文件名约定都不再接受；升级不删除旧文件
 
-详见 [`docs/encrypted-file-format.md`](docs/encrypted-file-format.md)。
+详见 [`docs/encrypted-file-format.md`](docs/encrypted-file-format.md)。SnPlayer 仍需单独迁移到 v3 后才兼容。
 
 ## 文档
 
@@ -104,5 +108,5 @@ src/
 
 ## 说明
 
-- 项目未配置自动化测试框架，改动后的功能需手动回归；提交前请至少运行 `npm run typecheck`。
+- 项目未配置完整测试框架；加密格式有独立测试 `npm run test:crypto`，其余功能仍需手动回归。提交前请至少运行 `npm run typecheck` 与 `npm run test:crypto`。
 - `npm run build` 较慢，日常开发用 `npm run dev` 验证即可。

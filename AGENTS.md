@@ -160,68 +160,30 @@ wrapOperation<Pick<BatchCryptoOptions, 'files' | 'password'>>(
 - 允许改动的范围：不改变用户参数语义的格式/兼容性修复（等比缩放不放大、`-tag:v hvc1`、`-pix_fmt`、2-Pass 跳过音频与进度映射、体积预估模型、编码失败回退链）
 - 需要改上述受保护项时：先在回复中点明具体字段、改动前后取值与影响，得到用户明确答复后再动手；不得"顺手"顺带修改
 
-## 加密格式（crypto.ts）
+## 加密格式（crypto-v3.ts / crypto-v3-files.ts）
 
-- 算法：`aes-256-ctr`
-- 密钥派生：PBKDF2（password + 16B salt, **10 次迭代**, SHA-256）→ 32B key
-- 文件格式：64B 头部（16B IV + 16B salt + 1B 版本号 `0x02` + 31B 保留） + 密文
-- 解密时从头部提取 IV、salt 和版本号，版本号必须为 `0x02`
-- 流式处理（256KB chunks），支持大文件与原子写入
-- 密码最少 4 字符，加密模式需确认密码
+- **唯一受支持格式：SN 加密文件 v3**（`.enc`）。旧 v2（64B 头、偏移 32 的 `0x02`、保留区媒体代码）不再读取，也不能由新应用生成；升级不迁移、不删除旧文件。
+- 文件布局：4096 字节头；`0..7` 魔数 `SNENC3\r\n`、`8` uint32 版本 `3`、`12` uint32 头长 `4096`、`16` 密钥模式（0 默认 / 1 自定义密码）、`24` uint64 明文长度、`32` 文件 ID、`48` Salt、`64` IV、`80` 媒体扩展名；`512` 与 `2304` 各有一个 1792 字节名称槽。视频内容从偏移 **4096** 开始。
+- 密钥派生：PBKDF2-HMAC-SHA256，**10 次迭代**，一次派生 64B：前 32B 为 AES-256-CTR 内容密钥，后 32B 为 AES-256-GCM 名称密钥。
+- 名称槽：12B nonce + 4B generation + 1760B AES-GCM 密文（含 16B tag）+ 16B 保留；AAD = 头部前 512 字节 + 槽序号（0/1）+ generation + nonce。解出的 1744B 记录含 `NM01`、记录版本 1、名称长度、创建时间（Unix 毫秒）与 UTF-8 显示名称。
+- 默认密钥 `SN-Video-Editor-2026-Default-Key!` 的 `keyMode=0` 文件可自动读名称；自定义密码文件的名称只能在输入正确密码并解开名称槽 GCM 后显示。无密码列表不得显示自定义密码名称。
+- 改显示名称只写**另一个**名称槽（generation+1、新 nonce、保留创建时间，写入后 fsync），不改视频密文/文件大小/文件名；它与文件系统重命名是两件事。
+- 解密/播放输出名取自已认证的名称元数据，并作为不可信文本清洗（去掉路径分隔符/控制字符、限长、补扩展名、避开 Windows 保留名）。加密/解密输出都不覆盖已有文件；解密同名时用 `名称 (n).ext`，通过不覆盖发布保证。
+- 范围读取：明文偏移 N 对应文件偏移 `4096 + N`；计数器 = IV（128 位大端）+ `floor(N / 16)`，再丢弃块内多余字节；AES-CTR 不认证内容，GCM 只保护名称。
+- 纯格式与文件操作在 `src/main/modules/crypto-v3.ts`、`crypto-v3-files.ts`，不依赖 Electron；`crypto.ts` 负责进度、取消、批量与 AppError 映射。独立测试：`npm run test:crypto`（Node 内置 test runner，转译真实 TS 源码）。
+- 流式处理 256KB chunks；自定义密码非空，界面加密模式需二次确认。
 
 ## 跨项目联动（SnPlayer）
 
-本项目的 `.enc` 格式与 APP **SnPlayer** 共用，改动加密相关代码必须双向同步。
-
-| 项目 | GitHub | 本地路径 |
-| ---- | ------ | -------- |
-| 桌面端 snVideoEditor | https://github.com/851039536/snVideoEditor | `E:\demo\desktop\snVideoEditor` |
-| APP SnPlayer | https://github.com/851039536/SnPlayer | `E:\demo\app\sn-player` |
-
-共享契约（不得单方面修改）：
-
-- 64B 文件头：`0~15` IV、`16~31` Salt、`32` 版本号 `0x02`、`33~63` 全零
-- PBKDF2-HMAC-SHA256，**10 次迭代**，派生 32B key
-- 默认密码：`SN-Video-Editor-2026-Default-Key!`
-- AES-256-CTR，密文从偏移 64 开始；计数器 = IV + 字节偏移 / 16（大端）
-- 密文必须是连续 CTR 流，不允许插入分块头；并行处理必须 16 字节对齐
-
-联动要求：
-
-1. 修改上述任一参数、头部布局或计数器语义，必须同时修改两个仓库，并在同一次联动变更中完成。
-2. 新增格式版本时，双方必须同时支持旧版本读取，并同步更新两个仓库的 `docs/encrypted-file-format.md`。
-3. 性能优化（分块大小、并行、进度、取消、原子写）不得改变字节级契约；完成后做双向回归：桌面加密 → APP 播放，APP 加密 → 桌面解密。
-4. 加密相关提交请在说明中标注联动影响，例如 `feat(crypto): ... (sync SnPlayer)`。
-5. 未完成对方仓库同步前，不要单独发布只改一端的加密变更。
-
-联动验收（每次加密改动至少覆盖）：
-
-- 桌面加密一个小文件 + 一个大文件（≥64MB），APP 能播放、拖动进度、导出；
-- APP 加密一个项目，桌面能解密并播放；
-- 确认生成文件头偏移 32 为 `0x02`，PBKDF2 为 10 次。
-
-### 变动感知与通知（强制）
-
-任一端加密契约文件发生提交，另一端必须能感知并确认，禁止只改一端不通知。
-
-- **监控范围**：下方「加密相关文件」列出的全部文件（含两端 `docs/encrypted-file-format.md`），以远端默认分支为准。
-- **检查命令**：`npm run sync:check`（等价 `node scripts/check-crypto-sync.mjs`）。脚本通过 GitHub REST API 拉取对端仓库各监控文件的最新提交，与 `scripts/crypto-sync-baseline.json` 的已确认基线比对；发现漂移时输出 `[DRIFT]` 并以退出码 1 结束。
-- **执行时机**：改动加密相关文件前运行一次；提交加密改动后由对端运行一次；发版前必须通过（退出码 0）。
-- **确认同步后**：运行 `npm run sync:check -- --update` 更新基线，并在提交说明标注 `(sync SnPlayer)`。
-- **通知义务**：发起加密改动的一方必须在提交说明写明联动影响并告知对端维护者；对端确认同步后更新自己仓库的基线，双方基线对齐后该轮联动才算完成。
-- **网络限制**：本机 GitHub 仅 `api.github.com` 可达，脚本只走 REST API；匿名限额 60 次/小时（单次检查 6 次请求），必要时设置 `GITHUB_TOKEN`。
-- **脚本同源**：APP 端 `E:\demo\app\sn-player\scripts\check-crypto-sync.mjs` 与本仓库脚本内容一致（自动识别所在仓库并检查对端），修改脚本逻辑必须两端同改；基线文件 `crypto-sync-baseline.json` 各自独立维护。
-
-加密相关文件：
-
-- 桌面端：`src/main/modules/crypto.ts`、`src/renderer/src/config/crypto.ts`、`docs/encrypted-file-format.md`
-- APP：`lib/config/crypto.dart`、`lib/utils/crypto_utils.dart`、`lib/services/crypto_service.dart`、`lib/services/crypto_isolate.dart`、`lib/services/parallel_crypto_scheduler.dart`
+- v3 字节契约与 `fnEncryptedPlayer` 的 `docs/encrypted-file-v3.md`、`src/server/crypto-v3.ts` 同源；本仓库 `docs/encrypted-file-format.md` 必须保持一致。修改字段、布局或计数器语义前先核对这份契约。
+- 旧 SnPlayer 的 v2 实现无法读取 v3。SnPlayer 需要单独迁移并完成双向回归（桌面 v3 → APP 播放/导出，APP v3 → 桌面解密播放，覆盖默认密钥与自定义密码）后，才能声称兼容；不得用旧 `sync:check` 基线通过作为 v3 兼容证据。
+- `scripts/check-crypto-sync.mjs` / `scripts/crypto-sync-baseline.json` 仍记录 v2 时代的监控清单与基线；完成 SnPlayer v3 迁移时再同步更新监控范围与基线，并在提交说明标注联动影响。
 
 ## 临时文件目录
 
 - 分割片段：`app.getPath('temp')/sn-video-clips/`，app 退出时 `rmSync` 清理
-- 解密预览：`<tempDir>/sn_preview_<timestamp>.mp4`，切换文件或组件卸载时清理
-- 加密/解密输出：`<输出路径>.part`，成功后原子 rename 到目标文件，失败/取消时清理
+- 解密预览（播放器/加密页）：`<tempDir>/<清洗后的名称> (n).ext`，切换文件、清除密码或组件卸载时清理
+- 加密输出：`<输出路径>.part`，完成后 fsync 并以不覆盖的 `link` 发布，失败/取消时清理；解密输出在目标目录使用隐藏 `.snenc-*.part`，同样不覆盖发布
 
 ## 窗口架构
 

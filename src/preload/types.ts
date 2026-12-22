@@ -3,10 +3,13 @@ import type { BatchResult, CompressBatchResult } from '@shared/batch'
 import type { CompressBatchRequest } from '@shared/compress'
 import type {
   AudioMeta,
+  DecryptedFileResult,
+  EncryptedFileInfo,
   FileInfo,
   HistoryEntry,
   M3u8Variant,
   QueueStatusDTO,
+  RenamedDisplayNameInfo,
   TtsVoicePreset,
   VideoMeta
 } from '@shared/models'
@@ -53,12 +56,16 @@ export type { CompressBatchRequest, CompressFileRequest } from '@shared/compress
 /** 数据模型统一由 @shared/models 定义（主进程、preload、渲染端共用） */
 export type {
   AudioMeta,
+  DecryptedFileResult,
+  EncryptedFileInfo,
+  EncryptedKeyMode,
   FileInfo,
   HistoryEntry,
   M3u8Variant,
   QueueItemDTO,
   QueueItemStatus,
   QueueStatusDTO,
+  RenamedDisplayNameInfo,
   TtsVoicePreset,
   VideoMeta
 } from '@shared/models'
@@ -97,7 +104,7 @@ export interface ElectronAPI {
   getFileInfo: (filePath: string) => Promise<FileInfo>;
   scanVideoFiles: (dirPath: string) => Promise<string[]>;
   scanPlayerFiles: (dirPath: string) => Promise<string[]>;
-  generateCryptoOutputPath: (inputPath: string, isEncrypt: boolean) => Promise<string>;
+  generateCryptoOutputPath: (inputPath: string, isEncrypt: boolean, password?: string) => Promise<string>;
   formatFileSize: (bytes: number) => Promise<string>;
   formatDuration: (seconds: number) => Promise<string>;
 
@@ -202,7 +209,7 @@ export interface ElectronAPI {
   // 加解密
   encryptFile: (opts: { input: string; output: string; password: string }) => Promise<boolean>;
 
-  decryptFile: (opts: { input: string; output: string; password: string }) => Promise<boolean>;
+  decryptFile: (opts: { input: string; outputDir: string; password: string }) => Promise<DecryptedFileResult | null>;
 
   batchEncrypt: (opts: {
     files: { input: string; output: string }[];
@@ -210,11 +217,19 @@ export interface ElectronAPI {
   }) => Promise<BatchResult>;
 
   batchDecrypt: (opts: {
-    files: { input: string; output: string }[];
+    files: { input: string; outputDir: string }[];
     password: string;
   }) => Promise<BatchResult>;
 
-  decryptForPlayback: (input: string, password: string, tempDir: string) => Promise<string>;
+  decryptForPlayback: (input: string, password: string, tempDir: string) => Promise<DecryptedFileResult>;
+
+  inspectEncryptedFile: (input: string, password?: string) => Promise<EncryptedFileInfo>;
+
+  renameEncryptedDisplayName: (
+    input: string,
+    password: string,
+    displayName: string
+  ) => Promise<RenamedDisplayNameInfo>;
 
   // 截图
   captureScreenshot: (opts: { input: string; output: string; time: number }) => Promise<boolean>;

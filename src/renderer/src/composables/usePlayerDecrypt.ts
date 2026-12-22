@@ -46,17 +46,21 @@ export function usePlayerDecrypt(deps: {
         return;
       }
 
-      const tempPath = await window.electronAPI.decryptForPlayback(file.path, password, deps.tempDir.value);
+      const result = await window.electronAPI.decryptForPlayback(file.path, password, deps.tempDir.value);
 
       if (deps.files.value[deps.currentIndex.value]?.path !== file.path) {
-        await cleanupTemp(tempPath);
+        await cleanupTemp(result.outputPath);
         return;
       }
 
-      file.tempPath = tempPath;
+      file.tempPath = result.outputPath;
+      file.displayName = result.displayName;
+      file.nameLocked = false;
 
       await deps.loadMeta(file);
       await deps.onDecrypted();
+    } catch (e) {
+      deps.errorMsg.value = e instanceof Error ? e.message : String(e);
     } finally {
       decrypting = false;
     }

@@ -7,12 +7,15 @@ import type {
   BatchResult,
   CompressBatchRequest,
   CompressBatchResult,
+  DecryptedFileResult,
   ElectronAPI,
+  EncryptedFileInfo,
   FileInfo,
   HistoryEntry,
   M3u8Variant,
   ProgressInfo,
   QueueStatusDTO,
+  RenamedDisplayNameInfo,
   TtsVoicePreset,
   VideoMeta,
   WebPagePathEntry
@@ -26,12 +29,16 @@ export type {
   CompressBatchResult,
   CompressFallback,
   CompressFileRequest,
+  DecryptedFileResult,
+  EncryptedFileInfo,
+  EncryptedKeyMode,
   FileInfo,
   HistoryEntry,
   ProgressInfo,
   QueueItemDTO,
   QueueStatusDTO,
   QueueStatusType,
+  RenamedDisplayNameInfo,
   TtsVoicePreset,
   VideoMeta
 } from './types';
@@ -69,8 +76,8 @@ const electronAPI: ElectronAPI = {
 
   scanPlayerFiles: (dirPath: string): Promise<string[]> => ipcRenderer.invoke('file:scanPlayerFiles', dirPath),
 
-  generateCryptoOutputPath: (inputPath: string, isEncrypt: boolean): Promise<string> =>
-    ipcRenderer.invoke('file:generateCryptoOutputPath', inputPath, isEncrypt),
+  generateCryptoOutputPath: (inputPath: string, isEncrypt: boolean, password?: string): Promise<string> =>
+    ipcRenderer.invoke('file:generateCryptoOutputPath', inputPath, isEncrypt, password),
 
   formatFileSize: (bytes: number): Promise<string> => ipcRenderer.invoke('file:formatFileSize', bytes),
 
@@ -180,7 +187,11 @@ const electronAPI: ElectronAPI = {
   encryptFile: (opts: { input: string; output: string; password: string }): Promise<boolean> =>
     ipcRenderer.invoke('crypto:encrypt', opts),
 
-  decryptFile: (opts: { input: string; output: string; password: string }): Promise<boolean> =>
+  decryptFile: (opts: {
+    input: string;
+    outputDir: string;
+    password: string;
+  }): Promise<DecryptedFileResult | null> =>
     ipcRenderer.invoke('crypto:decrypt', opts),
 
   batchEncrypt: (opts: {
@@ -189,12 +200,22 @@ const electronAPI: ElectronAPI = {
   }): Promise<BatchResult> => ipcRenderer.invoke('crypto:batchEncrypt', opts),
 
   batchDecrypt: (opts: {
-    files: { input: string; output: string }[];
+    files: { input: string; outputDir: string }[];
     password: string;
   }): Promise<BatchResult> => ipcRenderer.invoke('crypto:batchDecrypt', opts),
 
-  decryptForPlayback: (input: string, password: string, tempDir: string): Promise<string> =>
+  decryptForPlayback: (input: string, password: string, tempDir: string): Promise<DecryptedFileResult> =>
     ipcRenderer.invoke('video:decryptForPlayback', input, password, tempDir),
+
+  inspectEncryptedFile: (input: string, password?: string): Promise<EncryptedFileInfo> =>
+    ipcRenderer.invoke('crypto:getEncryptedFileInfo', input, password),
+
+  renameEncryptedDisplayName: (
+    input: string,
+    password: string,
+    displayName: string
+  ): Promise<RenamedDisplayNameInfo> =>
+    ipcRenderer.invoke('crypto:renameDisplayName', input, password, displayName),
 
   // 截图
   captureScreenshot: (opts: { input: string; output: string; time: number }): Promise<boolean> =>
