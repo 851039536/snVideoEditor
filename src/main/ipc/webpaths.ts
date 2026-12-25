@@ -2,7 +2,7 @@
 
 import { BrowserWindow, dialog, ipcMain } from 'electron';
 import { fetchM3u8Variants } from '../modules/download';
-import { fetchPageM3u8ViaBrowser } from '../modules/page-fetcher';
+import { fetchPageM3u8ViaBrowser, cancelPageM3u8ViaBrowser } from '../modules/page-fetcher';
 import { WebPathsManager } from '../modules/web-paths';
 import type { WebPageEntry } from '../modules/web-paths';
 
@@ -13,6 +13,11 @@ export function registerWebPathsHandlers(): void {
   // 网页抓取（不包 wrapOperation：不涉及 ffmpeg）
   ipcMain.handle('video:fetchPageM3u8Browser', async (_event, pageUrl: string) => {
     return fetchPageM3u8ViaBrowser(pageUrl);
+  });
+
+  // 取消正在进行的网页抓取（用户点击「取消解析」）
+  ipcMain.handle('video:cancelPageM3u8Fetch', async () => {
+    return cancelPageM3u8ViaBrowser();
   });
 
   // 清晰度解析（同上，不涉及 ffmpeg）

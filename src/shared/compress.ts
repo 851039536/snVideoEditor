@@ -12,6 +12,8 @@ export interface CompressFileRequest {
   preset?: string
   nvencPreset?: string
   twoPass?: boolean
+  /** 压缩成功且产物通过校验后是否删除源文件（默认 false；失败/取消/源变化时保留） */
+  deleteSource?: boolean
 }
 
 /** 批量压缩请求体 */

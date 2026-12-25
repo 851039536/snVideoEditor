@@ -32,6 +32,7 @@ const {
   parsingId,
   enqueueingId,
   parseEntry,
+  cancelParse,
   toggleLink,
   toggleAll,
   enqueueSelected,
@@ -246,14 +247,23 @@ async function enqueueEntry(): Promise<void> {
         {{ truncateUrl(entry.url, 60) }}
       </code>
       <button
+        v-if="parsingId === entry.id"
+        @click="cancelParse"
+        class="btn-secondary !px-2 !py-1 text-xs flex items-center gap-1 flex-shrink-0"
+        title="取消当前解析"
+      >
+        <X :size="12" />
+        取消
+      </button>
+      <button
+        v-else
         @click="handleParse"
         :disabled="parsingId !== ''"
         class="btn-secondary !px-2 !py-1 text-xs flex items-center gap-1 flex-shrink-0"
         title="解析网页并提取 m3u8；遇到反爬验证页会自动重试，最多 3 次"
       >
-        <Search v-if="parsingId !== entry.id" :size="12" />
-        <span v-if="parsingId === entry.id">解析中...</span>
-        <span v-else>解析</span>
+        <Search :size="12" />
+        解析
       </button>
       <button
         @click="copyUrl"

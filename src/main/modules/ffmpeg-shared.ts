@@ -245,6 +245,8 @@ export interface ProgressCallback {
     /** 不确定进度阶段（无百分比输出，展示层改用循环进度条） */
     indeterminate?: boolean
     currentFileName?: string
+    /** 批量条目处理结果：单个文件成功/失败后立即推送，用于列表行状态即时刷新（无百分比含义） */
+    fileResult?: 'completed' | 'failed'
   }): void
 }
 

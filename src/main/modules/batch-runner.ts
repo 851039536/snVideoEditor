@@ -40,6 +40,8 @@ export interface BatchTask<T> {
   nameOf?: (item: T) => string
   /** 取消标志读取（默认取 ffmpeg 模块的全局 isCancelled；TTS / 加解密传各自的） */
   isCancelled?: () => boolean
+  /** 是否在每个条目成功/失败后立即推送 fileResult 事件（列表行状态即时更新，默认 false） */
+  reportItemResult?: boolean
 }
 
 /**
@@ -47,9 +49,20 @@ export interface BatchTask<T> {
  * 与旧实现相比，失败项一律带上原因字符串（旧实现中 gif / 色彩 / 转换 / TTS 只记了输入路径）。
  */
 export async function runBatch<T>(task: BatchTask<T>): Promise<BatchResult> {
-  const { items, run, onProgress, nameOf, isCancelled: isCancelledTask } = task
+  const { items, run, onProgress, nameOf, isCancelled: isCancelledTask, reportItemResult } = task
   const total = items.length
   const cancelled = (): boolean => (isCancelledTask ? isCancelledTask() : isCancelled)
+
+  /** 推送单个条目的最终结果（仅标记状态，不携带进度含义） */
+  const emitItemResult = (index: number, fileName: string | undefined, result: 'completed' | 'failed'): void => {
+    onProgress?.({
+      percent: result === 'completed' ? 100 : 0,
+      currentFile: index + 1,
+      totalFiles: total,
+      currentFileName: fileName,
+      fileResult: result
+    })
+  }
 
   let success = 0
   const failed: BatchFailure[] = []
@@ -85,11 +98,17 @@ export async function runBatch<T>(task: BatchTask<T>): Promise<BatchResult> {
         break
       }
       success++
+      if (reportItemResult) {
+        emitItemResult(i, fileName, 'completed')
+      }
     } catch (e) {
       if (cancelled()) {
         break
       }
       failed.push({ input, error: e instanceof Error ? e.message : String(e) })
+      if (reportItemResult) {
+        emitItemResult(i, fileName, 'failed')
+      }
     }
   }
 

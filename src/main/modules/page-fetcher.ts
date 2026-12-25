@@ -88,7 +88,14 @@ function onScreenBounds(): { x: number; y: number; width: number; height: number
   }
 }
 
-/** 创建抓取窗口并完成会话级设置（不抢焦点、静音、拒弹窗、统一 UA） */
+/** 用户主动取消解析时传给 AbortController 的原因标识 */
+const USER_CANCEL_REASON = 'user-cancel'
+
+/** 注入抓取窗口的脚本：屏蔽会弹模态框阻塞主界面的 JS 对话框 */
+const DIALOG_STUB_SCRIPT =
+  'window.alert=function(){};window.confirm=function(){return false};window.prompt=function(){return null};'
+
+/** 创建抓取窗口并完成会话级设置（不抢焦点、不接收输入、拒弹窗、统一 UA） */
 function createFetchWindow(): BrowserWindow {
   const bounds = onScreenBounds()
   const win = new BrowserWindow({
@@ -97,6 +104,16 @@ function createFetchWindow(): BrowserWindow {
     // 置顶 + 全透明：不会被用户的其他窗口遮挡（遮挡会让页面变成 hidden），视觉上又不可见
     alwaysOnTop: true,
     opacity: 0,
+    // 不可聚焦 + 不进任务栏：解析窗口绝不抢焦点，也不拦截主窗口输入
+    focusable: false,
+    acceptFirstMouse: false,
+    skipTaskbar: true,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    hasShadow: false,
     webPreferences: {
       sandbox: true,
       contextIsolation: true,
@@ -111,23 +128,36 @@ function createFetchWindow(): BrowserWindow {
     }
   })
 
-  // 不在任务栏显示
-  win.setSkipTaskbar(true)
   // 播放页可能带声音，静音避免干扰用户
   win.webContents.setAudioMuted(true)
   // 拦截弹窗广告，避免验证过程中被新窗口打断
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  // 阻止离开确认、HTTP 认证框与 JS 对话框抢占输入或阻塞主界面
+  win.webContents.on('will-prevent-unload', (event) => {
+    event.preventDefault()
+  })
+  win.webContents.on('login', (event, _details, _authInfo, callback) => {
+    event.preventDefault()
+    callback()
+  })
+  win.webContents.on('dom-ready', () => {
+    win.webContents.executeJavaScript(DIALOG_STUB_SCRIPT).catch((e) => {
+      logger.debug('屏蔽抓取窗口对话框脚本执行失败：', e)
+    })
+  })
 
   // UA 必须会话级统一：loadURL 的 userAgent 只作用于主文档，
   // 子框架与子资源会退回会话默认 UA，两套 UA 并存会被反爬直接判定为机器人
   win.webContents.session.setUserAgent(DEFAULT_UA, 'zh-CN,zh;q=0.9,en;q=0.8')
 
-  // 真正 show 出来（构造时已设为全透明，showInactive 不抢焦点）：页面 visibilityState 变成 visible，
-  // Cloudflare 等验证脚本才会开始执行；再让鼠标穿透，用户既看不见窗口也不会被它挡住点击。
+  // 真正 show 出来（构造时已设为全透明且不可聚焦，showInactive 不抢焦点）：页面 visibilityState
+  // 变成 visible，Cloudflare 等验证脚本才会开始执行；再打开鼠标穿透（不用 forward，
+  // 避免 Windows 上的转发钩子吃掉点击），用户既看不见窗口也不会被它挡住任何操作。
   // Linux 不支持鼠标穿透，透明窗口会盖住屏幕左上角并吞掉点击，因此那里保持窗口隐藏。
   if (process.platform !== 'linux') {
     win.showInactive()
-    win.setIgnoreMouseEvents(true, { forward: true })
+    win.setFocusable(false)
+    win.setIgnoreMouseEvents(true)
   }
   return win
 }
@@ -227,6 +257,23 @@ function buildChallengeMessage(title: string): string {
 let activeAbort: AbortController | null = null
 
 /**
+ * 取消当前正在进行的网页解析（渲染端「取消解析」按钮调用）。
+ * 返回是否有正在运行的任务被取消。
+ */
+export function cancelPageM3u8ViaBrowser(): boolean {
+  if (!activeAbort) {
+    return false
+  }
+  activeAbort.abort(USER_CANCEL_REASON)
+  return true
+}
+
+/** 中止原因 → 展示文案：区分用户主动取消与被新请求取代 */
+function abortMessage(reason: unknown): string {
+  return reason === USER_CANCEL_REASON ? '已取消解析' : '解析已被新的解析请求取代'
+}
+
+/**
  * 抓取网页中的 m3u8 地址，失败自动重试。
  *
  * 每次尝试新建一个不可见的窗口，但共用一个持久化会话（FETCH_PARTITION）：
@@ -280,6 +327,10 @@ async function fetchPageWithRetry(pageUrl: string, signal: AbortSignal): Promise
   }
 
   const reason = lastError?.message ?? '未知错误'
+  if (signal.aborted) {
+    // 取消（用户主动取消或被新请求取代）优先于上一次尝试的失败原因
+    throw new AppError(abortMessage(signal.reason), { code: 'NETWORK_FAILED' })
+  }
   if (attemptsUsed <= 1) {
     // 单次尝试就失败：保留原始文案（含人工排查建议）
     throw new AppError(reason, { code: 'NETWORK_FAILED' })
@@ -375,13 +426,13 @@ function fetchPageOnce(pageUrl: string, signal: AbortSignal): Promise<PageFetchR
       reject(fetchError(message, retryable))
     }
 
-    // 被新的解析请求取代：立即结束本次尝试（不重试）
+    // 被新的解析请求取代或用户取消：立即结束本次尝试（不重试）
     if (signal.aborted) {
-      fail('解析已被新的解析请求取代', false)
+      fail(abortMessage(signal.reason), false)
       return
     }
     abortHandler = (): void => {
-      fail('解析已被新的解析请求取代', false)
+      fail(abortMessage(signal.reason), false)
     }
     signal.addEventListener('abort', abortHandler, { once: true })
 

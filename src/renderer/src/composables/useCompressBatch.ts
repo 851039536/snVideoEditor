@@ -23,6 +23,8 @@ const compressResult = shallowRef<CompressResultItem[]>([])
 
 const errorMsg = ref('')
 let runId = 0
+/** 当前批次是否仍在接收进度事件：结束后忽略迟到的进度，避免已完成的行被改回处理中 */
+let runActive = false
 
 // 当前运行批次的文件快照——进度监听器通过索引映射文件状态
 let runSnapshot: FileEntry[] = []
@@ -69,11 +71,29 @@ export function useCompressBatch(opts: {
   }
 
   function handleProgress(info: ProgressInfo): void {
+    // 批次已结束或不是当前批次：忽略迟到的进度事件，防止已完成的行被改回「处理中」
+    if (!runActive) {
+      return
+    }
+    // 逐项结果事件只更新行状态，不携带百分比含义，不刷新全局进度条
+    if (info.fileResult) {
+      if (info.currentFile > 0 && info.currentFile <= runSnapshot.length) {
+        const entry = runSnapshot[info.currentFile - 1]
+        const current = fileStatuses.value[entry.path]
+        if (current === 'pending' || current === 'processing') {
+          fileStatuses.value[entry.path] = info.fileResult
+        }
+      }
+      return
+    }
     progressStore.update(info)
-    // 根据 currentFile 索引在运行快照中定位当前文件；重复写入同一值不会触发响应式更新
+    // 根据 currentFile 索引在运行快照中定位当前文件；已完成/失败的终态不允许回退为处理中
     if (info.currentFile > 0 && info.currentFile <= runSnapshot.length) {
       const entry = runSnapshot[info.currentFile - 1]
-      fileStatuses.value[entry.path] = 'processing'
+      const current = fileStatuses.value[entry.path]
+      if (current !== 'completed' && current !== 'failed') {
+        fileStatuses.value[entry.path] = 'processing'
+      }
     }
   }
 
@@ -206,10 +226,17 @@ export function useCompressBatch(opts: {
       originalSizeMap,
       fileStatuses.value
     )
+    // 无论 getFileInfo 是否成功，成功输出的源文件都标记完成，避免行状态停留在处理中
+    const completedOutputs = new Set(result.successFiles)
+    for (const entry of snapshot) {
+      if (completedOutputs.has(entry.outputPath)) {
+        nextStatuses[entry.path] = 'completed'
+      }
+    }
     if (items.length > 0) {
       compressResult.value = [...compressResult.value, ...items]
-      fileStatuses.value = nextStatuses
     }
+    fileStatuses.value = nextStatuses
     return { fresh: true, grownNames }
   }
 
@@ -251,6 +278,29 @@ export function useCompressBatch(opts: {
         `⚠️ ${grownNames.length} 个文件压缩后体积未减小（可降低分辨率或提高 CRF 后重试）: ${grownNames.join('、')}`
       )
     }
+
+    // 开启「完成后删除源文件」时，删除失败/被安全规则跳过的源文件已保留，需明确告知
+    if (result.sourceDeleteFailures.length > 0) {
+      const details = result.sourceDeleteFailures
+        .map((item) => `${getFileName(item.input)}: ${item.error}`)
+        .join('\n')
+      appendError(`⚠️ ${result.sourceDeleteFailures.length} 个源文件未能删除，已保留:\n${details}`)
+    }
+  }
+
+  /** 收尾状态表：清理仍停留在「处理中」的行（取消/异常退出不会留下转圈） */
+  function finalizeStatuses(result: CompressBatchResult, snapshot: FileEntry[]): void {
+    const nextStatuses = { ...fileStatuses.value }
+    let changed = false
+    for (const entry of snapshot) {
+      if (nextStatuses[entry.path] === 'processing') {
+        nextStatuses[entry.path] = result.cancelled ? 'pending' : 'failed'
+        changed = true
+      }
+    }
+    if (changed) {
+      fileStatuses.value = nextStatuses
+    }
   }
 
   /** 终结全局进度状态：全部失败/取消视为未完成，其余视为完成 */
@@ -263,12 +313,13 @@ export function useCompressBatch(opts: {
     }
   }
 
-  /** 请求异常：释放进度状态并仅标记本次快照中仍为 pending 的文件 */
+  /** 请求异常：释放进度状态并标记本次快照中未完成的文件 */
   function handleRunError(e: unknown, snapshot: FileEntry[]): void {
     progressStore.reset()
     errorMsg.value = e instanceof Error ? e.message : String(e)
     for (const entry of snapshot) {
-      if (fileStatuses.value[entry.path] === 'pending') {
+      const status = fileStatuses.value[entry.path]
+      if (status === 'pending' || status === 'processing') {
         fileStatuses.value[entry.path] = 'failed'
       }
     }
@@ -286,15 +337,18 @@ export function useCompressBatch(opts: {
     const snapshot = prepared.snapshot
     resetRunState(snapshot)
     progressStore.start('compress')
+    const currentRunId = ++runId
+    runActive = true
 
     try {
-      const currentRunId = ++runId
       const result = await window.electronAPI.batchCompress({
         files: buildCompressPayload(snapshot, params)
       })
       if (currentRunId !== runId) {
         return
       }
+      // 先关闭进度接收再处理结果：迟到/重复的进度事件不会把已完成的行改回处理中
+      runActive = false
       finishProgress(result)
 
       // 以下更新写入模块级持久状态：即使组件已卸载也照常执行，
@@ -304,11 +358,16 @@ export function useCompressBatch(opts: {
         return
       }
       applyFailures(result, snapshot, applied.grownNames)
+      finalizeStatuses(result, snapshot)
       // 取消（含被租期兜底中止）不能被当成"完成"，否则用户会去打开半截文件
       if (result.cancelled) {
         appendError('⚠️ 压缩已取消，未完成的输出文件已删除，可重新开始')
       }
     } catch (e) {
+      if (currentRunId !== runId) {
+        return
+      }
+      runActive = false
       handleRunError(e, snapshot)
     }
   }

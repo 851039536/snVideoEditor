@@ -63,6 +63,7 @@
 | `etaSeconds` | number? | **剩余秒数**，未知时省略；展示层格式化为 `剩余 m:ss`。禁止把"已处理时间码"塞进来（第八批修过的用户可见错误） |
 | `phase` | string? | 阶段文案（`生成调色板...` / `转码中...` / `merge`） |
 | `indeterminate` | boolean? | 不确定进度阶段（如 GIF 第一遍 palettegen 无百分比输出）：为 `true` 时展示层改用循环进度条并显示 `phase`，忽略 `percent` |
+| `fileResult` | `'completed' \| 'failed'`? | 批量条目结果事件：单个文件成功/失败后立即推送（`batch-runner` 的 `reportItemResult: true`），只用于刷新列表行状态，不携带百分比含义，展示层不应据此更新进度条 |
 
 **两套 eta 契约不要混**：`operation:progress` 是数值秒（瞬时）；下载队列持久化的 `QueueItem.progress.eta` 是格式化字符串（要落 `download-queue.json`，改数值需迁移存量文件）。
 
@@ -86,7 +87,7 @@
 | `encode` | `ipc/encode.ts` | `video:batchCompress`、`video:convertToGif`、`video:convertFormat` |
 | `crypto` | `ipc/crypto.ts` | `crypto:encrypt`、`crypto:batchDecrypt` |
 | `download` | `ipc/download.ts` | `download:enqueue`、`download:getStatus`、`video:download` |
-| `webpaths` | `ipc/webpaths.ts` | `webpaths:getAll`、`video:fetchPageM3u8Browser` |
+| `webpaths` | `ipc/webpaths.ts` | `webpaths:getAll`、`video:fetchPageM3u8Browser`、`video:cancelPageM3u8Fetch` |
 | `tts` | `ipc/tts.ts` | `tts:getVoices`、`tts:batchConvert` |
 | `window` | `ipc/window.ts` | `window:minimize`（`ipcMain.on`，非 handle） |
 | `operation` | `ipc/operation.ts` | `operation:cancel`、`operation:progress`（推送） |

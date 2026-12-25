@@ -310,6 +310,8 @@ const electronAPI: ElectronAPI = {
     cookies: { domain: string; name: string; value: string }[];
   }> => ipcRenderer.invoke('video:fetchPageM3u8Browser', pageUrl),
 
+  cancelPageM3u8Fetch: (): Promise<boolean> => ipcRenderer.invoke('video:cancelPageM3u8Fetch'),
+
   fetchM3u8Variants: (
     m3u8Url: string,
     headers?: Record<string, string>

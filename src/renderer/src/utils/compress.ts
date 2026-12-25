@@ -58,7 +58,8 @@ export function buildCompressPayload(snapshot: FileEntry[], params: CompressPres
     audioBitrate: params.audioBitrate,
     preset: params.preset,
     nvencPreset: params.nvencPreset,
-    twoPass: params.twoPass
+    twoPass: params.twoPass,
+    deleteSource: params.deleteSource === true
   }))
 }
 

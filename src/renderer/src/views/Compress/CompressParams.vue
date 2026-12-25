@@ -305,6 +305,40 @@ const crfTicks = computed(() => buildCrfTicks(props.state.crfMax));
       </button>
       <span class="text-xs text-text-muted">提升画质，耗时约 2 倍</span>
     </div>
+
+    <!-- 压缩成功后删除源文件（可选，默认关闭） -->
+    <div class="pt-3 border-t border-bg-tertiary">
+      <div class="flex items-center gap-3">
+        <InfoTooltip inline title="完成后删除源文件" widthClass="w-80">
+          <template #label>
+            <label class="text-sm text-text-secondary">完成后删除源文件</label>
+          </template>
+          <template #content>
+            <p class="mb-2">
+              <strong class="text-text-primary">压缩成功且输出校验通过后删除原视频</strong>，只保留压缩结果；默认关闭。
+            </p>
+            <p class="text-text-muted">
+              仅在输出文件写入并通过完整性校验后删除；压缩失败、取消、校验不通过，或源文件在压缩期间发生变化时都会保留源文件。删除后无法恢复，请先确认输出目录与源文件目录不同。
+            </p>
+          </template>
+        </InfoTooltip>
+        <button
+          type="button"
+          class="relative inline-flex h-5 w-9 items-center rounded-full transition-colors duration-200 ml-auto"
+          :class="params.deleteSource ? 'bg-danger' : 'bg-bg-tertiary'"
+          :aria-pressed="params.deleteSource"
+          @click="params.deleteSource = !params.deleteSource"
+        >
+          <span
+            class="inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform duration-200"
+            :class="params.deleteSource ? 'translate-x-[18px]' : 'translate-x-[2px]'"
+          />
+        </button>
+      </div>
+      <p v-if="params.deleteSource" class="text-xs text-danger mt-1.5">
+        已开启：仅删除压缩成功并通过校验的源文件，失败或取消会保留；删除后不可恢复
+      </p>
+    </div>
   </div>
 </template>
 

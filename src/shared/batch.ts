@@ -18,12 +18,16 @@ export interface BatchResult {
   cancelled: boolean
 }
 
-/** 压缩批量结果：在通用结果上附带成功文件与编码回退记录 */
+/** 压缩批量结果：在通用结果上附带成功文件、编码回退记录与源文件删除结果 */
 export interface CompressBatchResult extends BatchResult {
   /** 成功输出的文件路径（用于 UI 展示与后续操作） */
   successFiles: string[]
   /** GPU 编码不可用时的回退记录 */
   fallbacks: CompressFallback[]
+  /** 按用户选项在压缩成功后已删除的源文件路径 */
+  deletedSources: string[]
+  /** 压缩成功但删除源文件失败或被安全规则跳过的明细 */
+  sourceDeleteFailures: BatchFailure[]
 }
 
 /** 单次压缩的编码回退记录 */

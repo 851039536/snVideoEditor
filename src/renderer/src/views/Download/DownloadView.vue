@@ -231,6 +231,15 @@ function looksLikeWebPage(url: string): boolean {
 
 // ─── Fetch m3u8 from page ────────────────────────────────────────────────────
 
+/** 取消当前正在进行的网页提取（与「解析」共用的抓取任务） */
+async function cancelPageFetch(): Promise<void> {
+  try {
+    await window.electronAPI.cancelPageM3u8Fetch();
+  } catch {
+    /* 取消失败时等待原请求自行结束 */
+  }
+}
+
 async function fetchM3u8FromPage(): Promise<void> {
   errorMsg.value = '';
   hintMsg.value = '';
@@ -261,8 +270,13 @@ async function fetchM3u8FromPage(): Promise<void> {
       // Don't auto-fill Cookie yet — wait for user to select a specific m3u8 URL
     }
   } catch (e) {
-    errorMsg.value = e instanceof Error ? e.message : String(e);
-    showFetchedUrls.value = false;
+    const message = e instanceof Error ? e.message : String(e);
+    if (message.includes('已取消解析')) {
+      hintMsg.value = '已取消解析';
+    } else {
+      errorMsg.value = message;
+      showFetchedUrls.value = false;
+    }
   } finally {
     isFetching.value = false;
     setManualFetching(false);
@@ -433,12 +447,12 @@ onUnmounted(() => {
               />
             </div>
             <button
-              @click="fetchM3u8FromPage"
-              :disabled="!isInputUrlValid || isFetching || parseBusy"
+              @click="isFetching ? cancelPageFetch() : fetchM3u8FromPage()"
+              :disabled="!isFetching && (!isInputUrlValid || parseBusy)"
               class="btn-secondary !px-3 !py-2 text-sm flex items-center gap-1.5 flex-shrink-0"
             >
               <Search v-if="!isFetching" :size="14" />
-              <span v-if="isFetching">提取中...</span>
+              <span v-if="isFetching">取消提取</span>
               <span v-else>从网页提取</span>
             </button>
           </div>

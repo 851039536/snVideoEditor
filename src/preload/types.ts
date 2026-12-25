@@ -45,6 +45,8 @@ export interface ProgressInfo {
   /** 不确定进度阶段（如 GIF 调色板生成无百分比输出）：展示层改用循环进度条 */
   indeterminate?: boolean
   currentFileName?: string
+  /** 批量条目处理结果：单个文件成功/失败后立即推送，用于列表行状态即时刷新（无百分比含义） */
+  fileResult?: 'completed' | 'failed'
 }
 
 /** 批量结果结构统一由 @shared/batch 定义（主进程与渲染端共用） */
@@ -284,6 +286,8 @@ export interface ElectronAPI {
     pageUrl: string;
     cookies: { domain: string; name: string; value: string }[];
   }>;
+
+  cancelPageM3u8Fetch: () => Promise<boolean>;
 
   fetchM3u8Variants: (m3u8Url: string, headers?: Record<string, string>) => Promise<M3u8Variant[]>;
 

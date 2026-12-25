@@ -1,4 +1,5 @@
 // 压缩编排：单遍/2-pass 编码、NVENC 三级回退与批量执行
+import * as fs from 'fs'
 import * as path from 'path'
 import * as os from 'os'
 import type { ProgressCallback } from './ffmpeg-shared'
@@ -11,7 +12,7 @@ import { createLogger } from './logger'
 import { AppError, toMessage } from './errors'
 import { buildCompressArgs, type GpuPipelineMode } from './ffmpeg-compress-args'
 import { NULL_SINK, extractErrorSummary, verifyCompressedOutput } from './ffmpeg-compress-verify'
-import type { CompressBatchResult, CompressFallback } from '@shared/batch'
+import type { BatchFailure, CompressBatchResult, CompressFallback } from '@shared/batch'
 import type { CompressFileRequest } from '@shared/compress'
 
 const logger = createLogger('compress')
@@ -234,6 +235,72 @@ async function fallbackToCpu(err: unknown, opts: CompressOptions): Promise<boole
   return runSinglePass(fallbackOpts, 'software')
 }
 
+/** 压缩前记录的源文件身份：删除前确认源文件未被替换或改动 */
+interface SourceIdentity {
+  size: number
+  mtimeMs: number
+  ino: number
+}
+
+/** 记录源文件身份；读取失败或不是普通文件时返回 null（后续将跳过删除） */
+function readSourceIdentity(input: string): SourceIdentity | null {
+  try {
+    const stat = fs.statSync(input)
+    if (!stat.isFile()) {
+      return null
+    }
+    return { size: stat.size, mtimeMs: stat.mtimeMs, ino: stat.ino }
+  } catch (e) {
+    logger.debug('读取源文件身份失败：', input, e)
+    return null
+  }
+}
+
+/** 校验源文件身份是否与压缩前一致 */
+function isSameSourceIdentity(input: string, before: SourceIdentity): boolean {
+  try {
+    const stat = fs.statSync(input)
+    return (
+      stat.isFile() &&
+      stat.size === before.size &&
+      stat.mtimeMs === before.mtimeMs &&
+      stat.ino === before.ino
+    )
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 在压缩成功且产物通过校验后按用户选项删除源文件。
+ * 返回 null 表示已删除，否则返回保留源文件的原因（任何不确定情况都保留）。
+ */
+function deleteCompressedSource(input: string, output: string, before: SourceIdentity | null): string | null {
+  if (path.resolve(input) === path.resolve(output)) {
+    return '输出路径与源文件相同，已跳过删除'
+  }
+  if (!before) {
+    return '无法确认源文件状态，已跳过删除'
+  }
+  try {
+    const outStat = fs.statSync(output)
+    if (!outStat.isFile() || outStat.size <= 0) {
+      return '压缩输出文件无效，已跳过删除'
+    }
+  } catch {
+    return '压缩输出文件不存在，已跳过删除'
+  }
+  if (!isSameSourceIdentity(input, before)) {
+    return '源文件在压缩期间已变化，已跳过删除'
+  }
+  try {
+    fs.unlinkSync(input)
+    return null
+  } catch (e) {
+    return `删除源文件失败：${toMessage(e)}`
+  }
+}
+
 /**
  * 批量压缩多个视频文件
  */
@@ -242,11 +309,16 @@ export async function batchCompress(opts: BatchCompressOptions): Promise<Compres
 
   const successFiles: string[] = []
   const fallbacks: CompressFallback[] = []
+  const deletedSources: string[] = []
+  const sourceDeleteFailures: BatchFailure[] = []
 
   const result = await runBatch({
     items: opts.files,
     onProgress: opts.onProgress,
+    reportItemResult: true,
     run: async (file, { report }) => {
+      const deleteSource = file.deleteSource === true
+      const sourceBefore = deleteSource ? readSourceIdentity(file.input) : null
       const ok = await compressVideo({
         ...file,
         onProgress: report,
@@ -256,10 +328,18 @@ export async function batchCompress(opts: BatchCompressOptions): Promise<Compres
       })
       if (ok) {
         successFiles.push(file.output)
+        if (deleteSource) {
+          const failure = deleteCompressedSource(file.input, file.output, sourceBefore)
+          if (failure) {
+            sourceDeleteFailures.push({ input: file.input, error: failure })
+          } else {
+            deletedSources.push(file.input)
+          }
+        }
       }
       return ok
     }
   })
 
-  return { ...result, successFiles, fallbacks }
+  return { ...result, successFiles, fallbacks, deletedSources, sourceDeleteFailures }
 }

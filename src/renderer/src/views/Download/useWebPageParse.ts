@@ -24,6 +24,8 @@ export interface UseWebPageParseReturn {
   isBusy: ComputedRef<boolean>;
   /** 手动提取（「从网页提取」）占用/释放同一互斥锁，防止与解析并发串扰 */
   setManualFetching: (busy: boolean) => void;
+  /** 取消当前正在进行的网页解析/网页提取 */
+  cancelParse: () => Promise<void>;
   parseEntry: (entry: WebPageEntry) => Promise<void>;
   toggleLink: (entryId: string, linkIndex: number) => void;
   toggleAll: (entryId: string, selected: boolean) => void;
@@ -61,6 +63,15 @@ export function useWebPageParse(): UseWebPageParseReturn {
     }
   }
 
+  /** 取消当前正在进行的网页解析（主进程会中止抓取窗口与重试循环） */
+  async function cancelParse(): Promise<void> {
+    try {
+      await window.electronAPI.cancelPageM3u8Fetch();
+    } catch {
+      /* 取消失败时等待原请求自行结束 */
+    }
+  }
+
   /** 解析单条网页路径，提取页面中的 m3u8 链接 */
   async function parseEntry(entry: WebPageEntry): Promise<void> {
     if (parsingId.value) {
@@ -78,8 +89,15 @@ export function useWebPageParse(): UseWebPageParseReturn {
       state.cookies = result.cookies || [];
       state.status = 'done';
     } catch (e) {
-      state.status = 'error';
-      state.error = e instanceof Error ? e.message : String(e);
+      const message = e instanceof Error ? e.message : String(e);
+      if (message.includes('已取消解析')) {
+        // 用户主动取消：不当作失败，恢复为未解析状态
+        state.status = 'idle';
+        state.error = '';
+      } else {
+        state.status = 'error';
+        state.error = message;
+      }
     } finally {
       parsingId.value = '';
     }
@@ -167,6 +185,7 @@ export function useWebPageParse(): UseWebPageParseReturn {
     enqueueingId,
     isBusy,
     setManualFetching,
+    cancelParse,
     parseEntry,
     toggleLink,
     toggleAll,

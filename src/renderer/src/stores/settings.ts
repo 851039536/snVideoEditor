@@ -41,6 +41,8 @@ export interface CompressPreset {
   twoPass: boolean
   /** 目标体积（MB，字符串便于输入框绑定）；留空表示按码率 / CRF 模式 */
   targetSizeMB: string
+  /** 压缩成功且产物通过校验后删除源文件（默认关闭） */
+  deleteSource: boolean
 }
 
 const DEFAULT_COMPRESS_PRESET: CompressPreset = {
@@ -52,7 +54,8 @@ const DEFAULT_COMPRESS_PRESET: CompressPreset = {
   preset: 'fast',
   nvencPreset: 'p4',
   twoPass: false,
-  targetSizeMB: ''
+  targetSizeMB: '',
+  deleteSource: false
 }
 
 export interface GifSettings {
@@ -143,7 +146,9 @@ function normalizeCompressPreset(raw: Record<string, unknown>): CompressPreset {
     nvencPreset: nonEmptyString(merged.nvencPreset, DEFAULT_COMPRESS_PRESET.nvencPreset),
     twoPass: typeof merged.twoPass === 'boolean' ? merged.twoPass : DEFAULT_COMPRESS_PRESET.twoPass,
     // 旧版本预设没有该字段 → 归一化为空（保持原有码率/CRF 行为不变）
-    targetSizeMB: typeof merged.targetSizeMB === 'string' ? merged.targetSizeMB : DEFAULT_COMPRESS_PRESET.targetSizeMB
+    targetSizeMB: typeof merged.targetSizeMB === 'string' ? merged.targetSizeMB : DEFAULT_COMPRESS_PRESET.targetSizeMB,
+    // 旧版本预设没有该字段 → 默认关闭，不改变既有删除行为
+    deleteSource: typeof merged.deleteSource === 'boolean' ? merged.deleteSource : DEFAULT_COMPRESS_PRESET.deleteSource
   }
 }
 
