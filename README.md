@@ -53,8 +53,8 @@ npm run build:linux  # Linux（AppImage + deb）
 | `npm run build` | 构建三进程产物 |
 | `npm run typecheck` | 类型检查，覆盖渲染端（`tsconfig.web.json`）与主进程（`tsconfig.node.json`） |
 | `npm run typecheck:web` / `typecheck:node` | 单独检查某一侧 |
-| `npm run test:crypto` | v3 格式、加解密、名称槽、篡改与范围读取的独立测试（Node 内置 test runner） |
-| `npm run sync:check` | 旧 v2 联动基线检查；SnPlayer 完成 v3 迁移前不能作为当前格式兼容证据 |
+| `npm run test:crypto` | v3 格式、参考固定向量、加解密、名称槽、篡改、范围读取与文件发布测试 |
+| `npm run sync:check` | 检查权威参考 `fnEncryptedPlayer` 的 v3 契约文件是否有未确认变动（默认查找 `../plugin/fnEncryptedPlayer`，可用 `FN_ENCRYPTED_PLAYER_ROOT` 覆盖） |
 | `npm run build:win` / `build:mac` / `build:linux` | 打包对应平台安装包 |
 
 ## 项目结构
@@ -86,14 +86,15 @@ src/
 
 ## 加密格式（SN 加密文件 v3）
 
-当前唯一支持的 `.enc` 格式是 **SN 加密文件 v3**，字节契约与 `fnEncryptedPlayer` 的 `docs/encrypted-file-v3.md` 同源：
+当前唯一支持的 `.enc` 格式是 **SN 加密文件 v3**，以 `fnEncryptedPlayer` 的 `docs/encrypted-file-v3.md` 与 `src/server/crypto-v3.ts` 为唯一权威：
 
 - 4096 字节固定头 + 偏移 4096 起的 AES-256-CTR 视频密文（连续流，无分块头）
 - PBKDF2-HMAC-SHA256 10 次迭代一次派生 64B：前 32B 内容密钥、后 32B 名称密钥
 - 头部 `512` 与 `2304` 各有一个 1792 字节 AES-256-GCM 名称槽；改显示名只写另一个槽（generation+1、fsync），不重写视频
 - 默认密钥文件的名称自动可读；自定义密码文件必须输入密码后才能读出名称
+- 新文件固定命名为 `sn3_<文件 ID 的小写十六进制>.enc`，磁盘名不保存原文件名；旧名称的 v3 文件仍可读取
 - 解密输出名取自名称元数据并清洗不可信文本；同名自动加 ` (n)`，绝不覆盖
-- 旧 v2 头、保留区媒体代码与旧文件名约定都不再接受；升级不删除旧文件
+- 旧 v2 头与保留区媒体代码不再接受；旧版命名但格式为 v3 的文件仍可读，升级不删除旧文件
 
 详见 [`docs/encrypted-file-format.md`](docs/encrypted-file-format.md)。SnPlayer 仍需单独迁移到 v3 后才兼容。
 

@@ -6,7 +6,9 @@
  *
  * ⚠️ 此密钥为硬编码默认值，如需更高安全性请替换为更复杂的密钥。
  */
-export const DEFAULT_ENCRYPT_KEY = 'SN-Video-Editor-2026-Default-Key!'
+import { SN_DEFAULT_PASSWORD } from '@shared/crypto'
+
+export const DEFAULT_ENCRYPT_KEY = SN_DEFAULT_PASSWORD
 
 /** 密钥掩码显示长度（前端展示时仅显示前 N 位） */
 export const KEY_MASK_PREFIX_LENGTH = 6

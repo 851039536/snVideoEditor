@@ -1,10 +1,11 @@
 // 主进程与渲染进程共享的 IPC 数据类型与 electronAPI 契约（单一来源）
-import type { BatchResult, CompressBatchResult } from '@shared/batch'
+import type { BatchResult, CompressBatchResult, CryptoBatchResult } from '@shared/batch'
 import type { CompressBatchRequest } from '@shared/compress'
 import type {
   AudioMeta,
   DecryptedFileResult,
   EncryptedFileInfo,
+  EncryptedFileResult,
   FileInfo,
   HistoryEntry,
   M3u8Variant,
@@ -51,7 +52,14 @@ export interface ProgressInfo {
 }
 
 /** 批量结果结构统一由 @shared/batch 定义（主进程与渲染端共用） */
-export type { BatchFailure, BatchResult, CompressBatchResult, CompressFallback } from '@shared/batch'
+export type {
+  BatchFailure,
+  BatchResult,
+  CompressBatchResult,
+  CompressFallback,
+  CryptoBatchOutput,
+  CryptoBatchResult
+} from '@shared/batch'
 
 /** 压缩请求结构统一由 @shared/compress 定义（主进程与渲染端共用） */
 export type { CompressBatchRequest, CompressFileRequest } from '@shared/compress'
@@ -62,6 +70,7 @@ export type {
   DecryptedFileResult,
   EncryptedFileInfo,
   EncryptedKeyMode,
+  EncryptedFileResult,
   FileInfo,
   HistoryEntry,
   M3u8Variant,
@@ -108,7 +117,6 @@ export interface ElectronAPI {
   getFileInfo: (filePath: string) => Promise<FileInfo>;
   scanVideoFiles: (dirPath: string) => Promise<string[]>;
   scanPlayerFiles: (dirPath: string) => Promise<string[]>;
-  generateCryptoOutputPath: (inputPath: string, isEncrypt: boolean, password?: string) => Promise<string>;
   formatFileSize: (bytes: number) => Promise<string>;
   formatDuration: (seconds: number) => Promise<string>;
 
@@ -211,19 +219,19 @@ export interface ElectronAPI {
   }) => Promise<BatchResult>;
 
   // 加解密
-  encryptFile: (opts: { input: string; output: string; password: string }) => Promise<boolean>;
+  encryptFile: (opts: { input: string; outputDir: string; password: string }) => Promise<EncryptedFileResult | null>;
 
   decryptFile: (opts: { input: string; outputDir: string; password: string }) => Promise<DecryptedFileResult | null>;
 
   batchEncrypt: (opts: {
-    files: { input: string; output: string }[];
+    files: { input: string; outputDir: string }[];
     password: string;
-  }) => Promise<BatchResult>;
+  }) => Promise<CryptoBatchResult>;
 
   batchDecrypt: (opts: {
     files: { input: string; outputDir: string }[];
     password: string;
-  }) => Promise<BatchResult>;
+  }) => Promise<CryptoBatchResult>;
 
   decryptForPlayback: (input: string, password: string, tempDir: string) => Promise<DecryptedFileResult>;
 

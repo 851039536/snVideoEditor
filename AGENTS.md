@@ -167,23 +167,25 @@ wrapOperation<Pick<BatchCryptoOptions, 'files' | 'password'>>(
 - 密钥派生：PBKDF2-HMAC-SHA256，**10 次迭代**，一次派生 64B：前 32B 为 AES-256-CTR 内容密钥，后 32B 为 AES-256-GCM 名称密钥。
 - 名称槽：12B nonce + 4B generation + 1760B AES-GCM 密文（含 16B tag）+ 16B 保留；AAD = 头部前 512 字节 + 槽序号（0/1）+ generation + nonce。解出的 1744B 记录含 `NM01`、记录版本 1、名称长度、创建时间（Unix 毫秒）与 UTF-8 显示名称。
 - 默认密钥 `SN-Video-Editor-2026-Default-Key!` 的 `keyMode=0` 文件可自动读名称；自定义密码文件的名称只能在输入正确密码并解开名称槽 GCM 后显示。无密码列表不得显示自定义密码名称。
+- 默认密钥字面量只在 `src/shared/crypto.ts` 定义，主进程格式模块与渲染端配置均从它派生。纯格式 `unlockV3Header` 只使用传入密码；桌面适配层按 `keyMode` 选默认密钥或用户密码，自定义文件缺密码/错密码不得回退默认密钥。
+- 加密文件固定命名为 `sn3_<文件 ID 的小写十六进制>.enc`，磁盘名不含原文件名；旧名称的 v3 文件仍可读取。输出只选择目录，不覆盖同名目标。
 - 改显示名称只写**另一个**名称槽（generation+1、新 nonce、保留创建时间，写入后 fsync），不改视频密文/文件大小/文件名；它与文件系统重命名是两件事。
 - 解密/播放输出名取自已认证的名称元数据，并作为不可信文本清洗（去掉路径分隔符/控制字符、限长、补扩展名、避开 Windows 保留名）。加密/解密输出都不覆盖已有文件；解密同名时用 `名称 (n).ext`，通过不覆盖发布保证。
 - 范围读取：明文偏移 N 对应文件偏移 `4096 + N`；计数器 = IV（128 位大端）+ `floor(N / 16)`，再丢弃块内多余字节；AES-CTR 不认证内容，GCM 只保护名称。
 - 纯格式与文件操作在 `src/main/modules/crypto-v3.ts`、`crypto-v3-files.ts`，不依赖 Electron；`crypto.ts` 负责进度、取消、批量与 AppError 映射。独立测试：`npm run test:crypto`（Node 内置 test runner，转译真实 TS 源码）。
 - 流式处理 256KB chunks；自定义密码非空，界面加密模式需二次确认。
 
-## 跨项目联动（SnPlayer）
+## 跨项目联动（fnEncryptedPlayer 为 v3 权威）
 
-- v3 字节契约与 `fnEncryptedPlayer` 的 `docs/encrypted-file-v3.md`、`src/server/crypto-v3.ts` 同源；本仓库 `docs/encrypted-file-format.md` 必须保持一致。修改字段、布局或计数器语义前先核对这份契约。
-- 旧 SnPlayer 的 v2 实现无法读取 v3。SnPlayer 需要单独迁移并完成双向回归（桌面 v3 → APP 播放/导出，APP v3 → 桌面解密播放，覆盖默认密钥与自定义密码）后，才能声称兼容；不得用旧 `sync:check` 基线通过作为 v3 兼容证据。
-- `scripts/check-crypto-sync.mjs` / `scripts/crypto-sync-baseline.json` 仍记录 v2 时代的监控清单与基线；完成 SnPlayer v3 迁移时再同步更新监控范围与基线，并在提交说明标注联动影响。
+- v3 字节契约以 `fnEncryptedPlayer` 的 `docs/encrypted-file-v3.md`、`src/server/crypto-v3.ts` 为唯一权威；密文命名与加密任务规则见其 `src/server/encryption.ts`。本仓库 `docs/encrypted-file-format.md` 必须保持一致，修改字段、布局、计数器或命名语义前先核对参考实现。
+- `scripts/check-crypto-sync.mjs` / `scripts/crypto-sync-baseline.json` 监控上述权威文件与参考测试，只用于提醒上游契约有变动；是否兼容必须由固定向量与双向实测确认，不能只凭基线相同宣称兼容。
+- 旧 SnPlayer 的 v2 实现无法读取 v3。SnPlayer 需要单独迁移并完成双向回归（桌面 v3 → APP 播放/导出，APP v3 → 桌面解密播放，覆盖默认密钥与自定义密码）后，才能声称兼容。
 
 ## 临时文件目录
 
 - 分割片段：`app.getPath('temp')/sn-video-clips/`，app 退出时 `rmSync` 清理
 - 解密预览（播放器/加密页）：`<tempDir>/<清洗后的名称> (n).ext`，切换文件、清除密码或组件卸载时清理
-- 加密输出：`<输出路径>.part`，完成后 fsync 并以不覆盖的 `link` 发布，失败/取消时清理；解密输出在目标目录使用隐藏 `.snenc-*.part`，同样不覆盖发布
+- 加密与解密输出：目标目录使用隐藏随机名 `.fnenc-*.part` 独占创建，完成后 fsync 并以不覆盖的 `link` 发布，失败/取消时清理
 
 ## 窗口架构
 
@@ -363,7 +365,7 @@ wrapOperation<Pick<BatchCryptoOptions, 'files' | 'password'>>(
 ## 文档
 
 - `docs/main-process-contracts.md`：操作锁语义 / 取消模型 / 进度事件 schema / IPC 通道命名 / 错误模型五条隐含契约——改动对应代码必须同步该文档
-- `docs/encrypted-file-format.md`：`.enc` 字节级格式（与 SnPlayer 强制同源）
+- `docs/encrypted-file-format.md`：`.enc` 字节级格式（与 `fnEncryptedPlayer` 强制同源）
 - `docs/archive/main-layer-optimization-plan.md`：主进程三层优化的清单与逐批执行记录（已完成 39/45 项并归档，剩余 6 项按风险与授权要求保留；新改动不必续写该文件）
 
 ## 设计风格
@@ -382,4 +384,4 @@ wrapOperation<Pick<BatchCryptoOptions, 'files' | 'password'>>(
 - **禁止私自执行 `npm run build` 或 `dotnet build`**，太慢太卡，修改后由用户自行验证
 - ffmpeg-static / ffprobe-static 通过 `require()` 动态加载
 - electron-builder 打包时 ffmpeg 二进制需随 app 分发
-- 无测试框架，当前项目没有配置任何测试
+- 项目未配置全量测试框架；加解密使用 Node 内置测试运行器（`npm run test:crypto`），其余改动以类型检查与人工冒烟为准

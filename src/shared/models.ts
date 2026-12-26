@@ -120,6 +120,12 @@ export interface DecryptedFileResult {
   displayName: string
 }
 
+/** 加密到文件后的结果（输出名为 sn3_<文件ID>.enc） */
+export interface EncryptedFileResult {
+  outputPath: string
+  displayName: string
+}
+
 /** 为浏览器不兼容视频生成临时兼容副本的结果 */
 export interface PlaybackTranscodeResult {
   outputPath: string

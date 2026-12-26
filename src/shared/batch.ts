@@ -36,3 +36,14 @@ export interface CompressFallback {
   originalCodec: string
   fallbackCodec: string
 }
+
+/** 单条成功加解密对应的实际输出路径 */
+export interface CryptoBatchOutput {
+  input: string
+  outputPath: string
+}
+
+/** 加解密批量结果：附带实际产物路径，加密文件名为 sn3_<文件ID>.enc */
+export interface CryptoBatchResult extends BatchResult {
+  outputs: CryptoBatchOutput[]
+}

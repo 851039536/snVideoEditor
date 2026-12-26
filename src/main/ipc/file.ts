@@ -1,4 +1,4 @@
-// 文件类 IPC：选择/扫描对话框、文件信息、路径生成与删除
+// 文件类 IPC：选择/扫描对话框、文件信息与删除
 
 import { ipcMain } from 'electron';
 import * as fs from 'fs';
@@ -9,7 +9,6 @@ import {
   selectSavePath,
   getFileInfo,
   scanVideoFiles,
-  generateCryptoOutputPath,
   formatFileSize,
   formatDuration,
   selectPlayerFiles,
@@ -63,15 +62,6 @@ export function registerFileHandlers(): void {
 
   ipcMain.handle('file:selectAudioFiles', async () => {
     return selectAudioFiles();
-  });
-
-  ipcMain.handle('file:generateCryptoOutputPath', async (
-    _event,
-    inputPath: string,
-    isEncrypt: boolean,
-    password?: string
-  ) => {
-    return generateCryptoOutputPath(inputPath, isEncrypt, password);
   });
 
   ipcMain.handle('file:formatFileSize', async (_event, bytes: number) => {

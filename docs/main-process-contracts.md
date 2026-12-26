@@ -124,7 +124,7 @@ wrapPreviewOperation<Pick<XOptions, 'input' | 'output'>>('video:xxx', 'progressT
 - **编程错误 / 内部标记仍用 `Error`**：如网页解析的重试标记 `RetryableError`、归一化未知抛出值的 `new Error(String(e))`；不要把编程 bug 包装成 `AppError`。
 - **锁被占用仍是 `OperationBusyError`**：由 `lock.ts` 抛出，与 `AppError` 职责不同，渲染端依赖其文案，不要合并。
 - **渲染端按文案展示**：IPC reject 经 Electron 包装成 `Error invoking remote method '通道': AppError: 文案`，当前渲染层不做错误文本分支；调整 `message` 会被视为用户可见变更，需人工冒烟。
-- **加密模块豁免待联动**：`src/main/modules/crypto.ts` 属 SnPlayer 联动监控文件，仍使用 `Error`；将其迁移到 `AppError` 必须与对端同步提交。
+- **加解密错误分层**：`crypto-v3.ts` 只抛格式错误，`crypto-v3-files.ts` 抛文件操作错误（密码、输出冲突、非法输入），`crypto.ts` 在边界归一为带稳定 code 的 `AppError`；纯格式实现以 `fnEncryptedPlayer` 为权威，适配层不得改变 v3 字节语义。
 
 ---
 

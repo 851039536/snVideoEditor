@@ -10,7 +10,7 @@ import { useToolSettingsStore } from '@/stores/toolSettings'
 import { useVideoPlayer } from '@/composables/useVideoPlayer'
 import { formatSize, getDirName, getFileName, toFileUrl } from '@/utils/format'
 import { secondsToHMS } from '@/utils/time'
-import { PLAYER_EXTENSIONS_DOTTED, ENCRYPTED_EXTENSION } from '@shared/mediaExt'
+import { PLAYER_EXTENSIONS_DOTTED } from '@shared/mediaExt'
 import type { VideoMeta } from '@/types/file'
 import { DEFAULT_ENCRYPT_KEY, KEY_MASK_PREFIX_LENGTH } from '@/config/crypto'
 import type { CryptoEntry } from './types'
@@ -24,6 +24,7 @@ const mode = toRef(toolSettings, 'encryptMode')
 // Files
 const files = ref<CryptoEntry[]>([])
 const errorMsg = ref('')
+const successMsg = ref('')
 let processRunId = 0
 
 // ---- Video Player ----
@@ -89,25 +90,14 @@ function encryptionPassword(): string {
   return encryptKeyMode.value === 'default' ? DEFAULT_ENCRYPT_KEY : encryptPassword.value
 }
 
-function passwordForEntry(entry: CryptoEntry): string {
-  if (entry.keyMode === 'default') {
-    return DEFAULT_ENCRYPT_KEY
-  }
-  return decryptPassword.value || DEFAULT_ENCRYPT_KEY
-}
-
-
 // ---- File helpers ----
 
 async function addFiles(paths: string[]): Promise<void> {
   for (const p of paths) {
     if (files.value.some((f) => f.path === p)) { continue }
-    const output = mode.value === 'encrypt'
-      ? await window.electronAPI.generateCryptoOutputPath(p, true)
-      : getDirName(p)
     const entry: CryptoEntry = {
       path: p,
-      outputPath: output,
+      outputDir: getDirName(p),
       displayName: getFileName(p),
       keyMode: null,
       nameLocked: mode.value === 'decrypt',
@@ -211,7 +201,7 @@ async function prepareDecryptPreview(): Promise<void> {
     const result = await window.electronAPI.decryptFile({
       input: firstFile.path,
       outputDir: tempDir,
-      password: passwordForEntry(firstFile)
+      password: decryptPassword.value
     })
 
     if (!result) {
@@ -285,28 +275,23 @@ async function selectOutputDirForAll(): Promise<void> {
   const dir = await window.electronAPI.selectDirectory()
   if (!dir) { return }
   for (const entry of files.value) {
-    if (mode.value === 'encrypt') {
-      const name = getFileName(entry.path)
-      entry.outputPath = `${dir}/${name}.${ENCRYPTED_EXTENSION}`
-    } else {
-      // 解密输出文件名只来自 v3 名称元数据，这里只选择目标目录
-      entry.outputPath = dir
-    }
+    entry.outputDir = dir
   }
 }
 
 async function startProcess(): Promise<void> {
   errorMsg.value = ''
+  successMsg.value = ''
 
-  // Ensure output paths
+  // Ensure output directories
   for (const entry of files.value) {
-    if (!entry.outputPath) {
+    if (!entry.outputDir) {
       await selectOutputDirForAll()
       break
     }
   }
 
-  const unresolved = files.value.filter((f) => !f.outputPath)
+  const unresolved = files.value.filter((f) => !f.outputDir)
   if (unresolved.length > 0) {
     errorMsg.value = '请为所有文件选择输出目录'
     return
@@ -350,16 +335,16 @@ async function startProcess(): Promise<void> {
 
   const runId = ++processRunId
   progressStore.start(mode.value === 'encrypt' ? 'encrypt' : 'decrypt')
-  const password = mode.value === 'encrypt' ? encryptionPassword() : decryptPassword.value || DEFAULT_ENCRYPT_KEY
+  const password = mode.value === 'encrypt' ? encryptionPassword() : decryptPassword.value
 
   try {
     const result = mode.value === 'encrypt'
       ? await window.electronAPI.batchEncrypt({
-          files: files.value.map((f) => ({ input: f.path, output: f.outputPath })),
+          files: files.value.map((f) => ({ input: f.path, outputDir: f.outputDir })),
           password
         })
       : await window.electronAPI.batchDecrypt({
-          files: files.value.map((f) => ({ input: f.path, outputDir: f.outputPath })),
+          files: files.value.map((f) => ({ input: f.path, outputDir: f.outputDir })),
           password
         })
 
@@ -374,6 +359,10 @@ async function startProcess(): Promise<void> {
 
     if (result.failed.length === 0) {
       progressStore.finish()
+      const names = result.outputs.map((item) => getFileName(item.outputPath))
+      successMsg.value = names.length === 0
+        ? '处理完成'
+        : `已生成 ${names.length} 个文件：${names.slice(0, 3).join('、')}${names.length > 3 ? ` 等 ${names.length} 个` : ''}`
     } else {
       const first = result.failed[0]
       errorMsg.value = `${result.failed.length} 个文件处理失败：${getFileName(first.input)}（${first.error}）`
@@ -453,8 +442,8 @@ async function saveDisplayName(): Promise<void> {
     cancelEditDisplayName()
     return
   }
-  const password = entry.keyMode === 'password' ? decryptPassword.value : DEFAULT_ENCRYPT_KEY
-  if (entry.keyMode === 'password' && !password) {
+  const password = entry.keyMode === 'password' ? decryptPassword.value : ''
+  if (entry.keyMode === 'password' && !decryptPassword.value) {
     errorMsg.value = '请先输入该文件的自定义密码'
     return
   }
@@ -472,6 +461,7 @@ function switchMode(newMode: 'encrypt' | 'decrypt'): void {
   mode.value = newMode
   files.value = []
   errorMsg.value = ''
+  successMsg.value = ''
 }
 
 onMounted(() => {
@@ -729,7 +719,8 @@ onUnmounted(() => {
               <p class="font-medium text-text-primary mb-1">加密说明</p>
               <p v-if="mode === 'encrypt'">
                 SN 加密文件 v3 由 4096 字节固定头（含两个可更新的 AES-256-GCM 名称槽）和偏移 4096 起的
-                AES-256-CTR 视频密文组成。显示名称写入名称槽，不再使用旧 v2 头或保留区媒体代码。
+                AES-256-CTR 视频密文组成。显示名称写入名称槽，不再使用旧 v2 头或保留区媒体代码；
+                磁盘文件固定命名为 sn3_&lt;文件 ID&gt;.enc，不包含原文件名。
               </p>
               <p v-else>
                 仅支持 SN 加密文件 v3，旧 v2 文件不再识别，也不会被删除。解密输出名取自名称元数据，
@@ -737,6 +728,11 @@ onUnmounted(() => {
               </p>
             </div>
           </div>
+        </div>
+
+        <!-- Result -->
+        <div v-if="successMsg" class="p-3 rounded-lg bg-success/10 border border-success/30 text-success text-sm">
+          <p>{{ successMsg }}</p>
         </div>
 
         <!-- Error -->
