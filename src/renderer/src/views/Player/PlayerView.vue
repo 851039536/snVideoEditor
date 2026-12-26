@@ -69,6 +69,14 @@ const tempDirReady = (async (): Promise<void> => {
 // Error display
 const errorMsg = ref('');
 
+// ---- 兼容播放（浏览器无法直接解码时用 FFmpeg 生成临时兼容副本） ----
+/** 正在为当前文件生成兼容副本 */
+const preparingCompat = ref(false);
+/** 兼容转码失败原因（用于最终错误提示，避免被通用文案覆盖） */
+const compatError = ref('');
+/** 本次会话已尝试过兼容转码的文件（避免失败后反复转码） */
+const fallbackTried = new Set<string>();
+
 // ---- Markers (per-file screenshot positions on progress bar, keyed by file path) ----
 const markersByFile = ref<Record<string, ScreenshotMarker[]>>({});
 
@@ -201,7 +209,7 @@ const {
     renderMarkers();
   },
   onError: (): void => {
-    handlePlaybackError();
+    void handlePlaybackErrorCompat();
   },
   onResume: (time: number): void => {
     showResumeNotice({ time });
@@ -285,7 +293,11 @@ function handleSkip(fileName: string): void {
 function handleSkipExhausted(): void {
   const name = currentFileName.value;
   if (!name) {
-    errorMsg.value = '视频加载失败';
+    errorMsg.value = compatError.value || '视频加载失败';
+    return;
+  }
+  if (compatError.value) {
+    errorMsg.value = `${name} 无法播放：${compatError.value}`;
     return;
   }
   errorMsg.value =
@@ -626,6 +638,7 @@ async function playFile(index: number): Promise<void> {
   // 切换前先落盘旧文件进度：player 实例即将被销毁，pause 事件时机不可靠
   flushSave();
   errorMsg.value = '';
+  compatError.value = '';
   closeResumeNotice();
   closeShortcutHelp();
   clearLoop();
@@ -660,16 +673,70 @@ async function playFile(index: number): Promise<void> {
       openPasswordModal(file);
     }
   } else {
+    // 元数据只用于信息展示，探测失败不阻塞播放（无法解码时再走兼容转码兜底）
     if (!file.meta) {
       try {
         await loadMeta(file);
       } catch (_e) {
-        errorMsg.value = `文件元数据加载失败: ${file.displayName || getFileName(file.path)}`;
-        return;
+        /* 忽略元数据失败，继续尝试原生播放 */
       }
     }
     await startPlayback();
   }
+}
+
+/** 为浏览器无法直接播放的普通视频生成兼容副本；成功返回 true（已写入 tempPath） */
+async function tryCompatFallback(file: PlayerEntry): Promise<boolean> {
+  if (fallbackTried.has(file.path) || file.isEncrypted || file.tempPath) {
+    return false;
+  }
+  fallbackTried.add(file.path);
+  await tempDirReady;
+  if (!tempDir.value) {
+    compatError.value = '无法获取临时目录，无法生成兼容播放副本';
+    return false;
+  }
+  preparingCompat.value = true;
+  try {
+    const result = await window.electronAPI.transcodeForPlayback(file.path, tempDir.value);
+    // 转码期间用户已切换到其他文件：丢弃刚生成的临时副本
+    if (currentFile.value?.path !== file.path) {
+      await window.electronAPI.deleteFile(result.outputPath);
+      return false;
+    }
+    file.tempPath = result.outputPath;
+    return true;
+  } catch (e) {
+    compatError.value = e instanceof Error ? e.message : String(e);
+    return false;
+  } finally {
+    preparingCompat.value = false;
+  }
+}
+
+/** 播放失败：普通视频先尝试兼容转码兜底，失败或加密文件再走原跳过/报错逻辑 */
+async function handlePlaybackErrorCompat(): Promise<void> {
+  const file = currentFile.value;
+  if (!file) {
+    return;
+  }
+  if (!file.isEncrypted && !file.tempPath && !compatError.value && !preparingCompat.value) {
+    const idx = currentIndex.value;
+    const ok = await tryCompatFallback(file);
+    if (ok) {
+      if (currentIndex.value === idx) {
+        errorMsg.value = '';
+        await releasePlaybackResources();
+        playerKey.value++;
+        await startPlayback();
+      }
+      return;
+    }
+    if (preparingCompat.value) {
+      return;
+    }
+  }
+  handlePlaybackError();
 }
 
 /** 单曲循环：从头重播当前文件（供 usePlaybackQueue 回调） */
@@ -706,10 +773,10 @@ async function togglePip(): Promise<void> {
   }
 }
 
-/** 清理全部解密临时文件；若正在播放解密视频，先释放句柄再删除，否则删除会静默失败 */
+/** 清理全部解密/兼容转码临时文件；若正在播放临时副本，先释放句柄再删除，否则删除会静默失败 */
 async function handleCleanupTemps(): Promise<void> {
   const cf = currentFile.value;
-  if (cf?.isEncrypted && cf.tempPath) {
+  if (cf?.tempPath) {
     await releasePlaybackResources();
   }
   await cleanupAllTemps();
@@ -864,8 +931,17 @@ onUnmounted(async (): Promise<void> => {
               class="w-full"
               style="max-height: 55vh; min-height: 240px"
               preload="auto"
-              crossorigin="anonymous"
             />
+            <!-- 兼容转码进行中遮罩 -->
+            <div
+              v-if="preparingCompat"
+              class="absolute inset-0 z-10 flex items-center justify-center bg-black/70"
+            >
+              <div class="text-center text-text-secondary">
+                <div class="w-6 h-6 mx-auto mb-2 border-2 border-accent-blue border-t-transparent rounded-full animate-spin" />
+                <p class="text-xs">当前格式无法直接播放，正在生成兼容版本...</p>
+              </div>
+            </div>
             <div v-else class="flex items-center justify-center" style="min-height: 240px">
               <div class="text-center text-text-muted">
                 <Lock v-if="currentFile.isEncrypted" :size="28" class="mx-auto mb-2 opacity-30" />

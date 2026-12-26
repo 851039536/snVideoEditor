@@ -120,6 +120,13 @@ export interface DecryptedFileResult {
   displayName: string
 }
 
+/** 为浏览器不兼容视频生成临时兼容副本的结果 */
+export interface PlaybackTranscodeResult {
+  outputPath: string
+  /** remux=只重封装容器；transcode=转码为 H.264/AAC */
+  mode: 'remux' | 'transcode'
+}
+
 /** 更新名称槽后的结果（generation 与新槽序号可用于确认只写了另一个槽） */
 export interface RenamedDisplayNameInfo {
   displayName: string

@@ -13,6 +13,7 @@ import type {
   FileInfo,
   HistoryEntry,
   M3u8Variant,
+  PlaybackTranscodeResult,
   ProgressInfo,
   QueueStatusDTO,
   RenamedDisplayNameInfo,
@@ -206,6 +207,9 @@ const electronAPI: ElectronAPI = {
 
   decryptForPlayback: (input: string, password: string, tempDir: string): Promise<DecryptedFileResult> =>
     ipcRenderer.invoke('video:decryptForPlayback', input, password, tempDir),
+
+  transcodeForPlayback: (input: string, tempDir: string): Promise<PlaybackTranscodeResult> =>
+    ipcRenderer.invoke('video:transcodeForPlayback', input, tempDir),
 
   inspectEncryptedFile: (input: string, password?: string): Promise<EncryptedFileInfo> =>
     ipcRenderer.invoke('crypto:getEncryptedFileInfo', input, password),

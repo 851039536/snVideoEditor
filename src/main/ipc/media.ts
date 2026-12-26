@@ -20,7 +20,7 @@ import type {
   ScreenshotOptions,
   ThumbnailSpriteOptions
 } from '../modules/ffmpeg';
-import { decryptForPlayback } from '../modules/player';
+import { decryptForPlayback, transcodeForPlayback } from '../modules/player';
 import { wrapOperation, wrapPreviewOperation } from './operation';
 
 /** 注册元数据探测 / 剪辑类重任务 / 预览类操作通道 */
@@ -63,6 +63,11 @@ export function registerMediaHandlers(): void {
 
   ipcMain.handle('video:decryptForPlayback', async (_event, input: string, password: string, tempDir: string) => {
     return decryptForPlayback(input, password, tempDir);
+  });
+
+  // 不兼容视频的临时兼容副本（重封装/转码），同属轻量播放准备，不占操作锁
+  ipcMain.handle('video:transcodeForPlayback', async (_event, input: string, tempDir: string) => {
+    return transcodeForPlayback(input, tempDir);
   });
 
   // 预览类操作不占操作锁、不受全局取消影响（见 wrapPreviewOperation）

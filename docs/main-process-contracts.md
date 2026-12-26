@@ -83,7 +83,7 @@
 | --- | --- | --- |
 | `app` | `ipc/app.ts` | `app:getTempDir`、`app:openFolder`、`dialog:confirm` |
 | `file` | `ipc/file.ts` | `file:selectVideoFiles`、`file:delete`、`file:scanTextFiles` |
-| `media` | `ipc/media.ts` | `video:getMeta`、`audio:getMeta`、`video:split`、`video:screenshot` |
+| `media` | `ipc/media.ts` | `video:getMeta`、`audio:getMeta`、`video:split`、`video:decryptForPlayback`、`video:transcodeForPlayback`、`video:screenshot` |
 | `encode` | `ipc/encode.ts` | `video:batchCompress`、`video:convertToGif`、`video:convertFormat` |
 | `crypto` | `ipc/crypto.ts` | `crypto:encrypt`、`crypto:batchDecrypt` |
 | `download` | `ipc/download.ts` | `download:enqueue`、`download:getStatus`、`video:download` |

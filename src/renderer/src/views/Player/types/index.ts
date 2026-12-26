@@ -72,14 +72,15 @@ export interface SkipNotice {
 /**
  * Resolve the actual playable file-system path for an entry.
  * Encrypted files resolve to their decrypted temp copy; plain files to their
- * own path. Returns '' when an encrypted file has not been decrypted yet.
+ * own path / 兼容转码临时副本. Returns '' when an encrypted file has not been
+ * decrypted yet.
  * NOTE: returns a raw path WITHOUT any file:// scheme prefix.
  */
 export function resolvePlayablePath(entry: PlayerEntry | null): string {
   if (!entry) {
     return '';
   }
-  if (entry.isEncrypted && entry.tempPath) {
+  if (entry.tempPath) {
     return entry.tempPath;
   }
   if (!entry.isEncrypted) {

@@ -15,6 +15,7 @@ export interface FfprobeJson {
     codec_name?: string
     width?: number
     height?: number
+    pix_fmt?: string
     sample_rate?: string
     channels?: number
   }[]

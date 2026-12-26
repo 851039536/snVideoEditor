@@ -46,11 +46,35 @@ export function getDirName(filePath: string): string {
   return filePath.replace(/\\/g, '/').split('/').slice(0, -1).join('/')
 }
 
+/** 逐段编码文件路径：保留 Windows 盘符冒号，其余特殊字符（# % ? 空格 中文等）按 URL 规则转义 */
+function encodeFileUrlSegments(normalizedPath: string): string {
+  return normalizedPath
+    .split('/')
+    .map((segment, index) => {
+      if (index === 1 && /^[A-Za-z]:$/.test(segment)) {
+        return segment
+      }
+      return encodeURIComponent(segment)
+    })
+    .join('/')
+}
+
 /**
- * Convert a local file path to a file:/// URL (forward slashes).
+ * Convert a local file path to a file:/// URL.
+ * 路径段逐段编码，避免文件名里的 # / % / ? 被当成 URL 片段或转义而加载失败；UNC 路径保留主机名。
  */
 export function toFileUrl(filePath: string): string {
-  return `file:///${filePath.replace(/\\/g, '/')}`
+  const normalized = filePath.replace(/\\/g, '/')
+  if (normalized.startsWith('//')) {
+    // UNC：//server/share/... → file://server/share/...
+    const rest = normalized.slice(2)
+    const slash = rest.indexOf('/')
+    const host = slash === -1 ? rest : rest.slice(0, slash)
+    const pathPart = slash === -1 ? '' : rest.slice(slash)
+    return `file://${encodeURIComponent(host)}${encodeFileUrlSegments(pathPart)}`
+  }
+  const absolute = normalized.startsWith('/') ? normalized : `/${normalized}`
+  return `file://${encodeFileUrlSegments(absolute)}`
 }
 
 /**

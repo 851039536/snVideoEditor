@@ -12,6 +12,7 @@ export type {
   FileInfo,
   HistoryEntry,
   M3u8Variant,
+  PlaybackTranscodeResult,
   ProgressInfo,
   QueueItemDTO,
   QueueItemStatus,

@@ -8,6 +8,7 @@ import type {
   FileInfo,
   HistoryEntry,
   M3u8Variant,
+  PlaybackTranscodeResult,
   QueueStatusDTO,
   RenamedDisplayNameInfo,
   TtsVoicePreset,
@@ -64,6 +65,7 @@ export type {
   FileInfo,
   HistoryEntry,
   M3u8Variant,
+  PlaybackTranscodeResult,
   QueueItemDTO,
   QueueItemStatus,
   QueueStatusDTO,
@@ -224,6 +226,9 @@ export interface ElectronAPI {
   }) => Promise<BatchResult>;
 
   decryptForPlayback: (input: string, password: string, tempDir: string) => Promise<DecryptedFileResult>;
+
+  // 为浏览器不兼容的视频生成临时兼容副本（重封装/转码）
+  transcodeForPlayback: (input: string, tempDir: string) => Promise<PlaybackTranscodeResult>;
 
   inspectEncryptedFile: (input: string, password?: string) => Promise<EncryptedFileInfo>;
 
