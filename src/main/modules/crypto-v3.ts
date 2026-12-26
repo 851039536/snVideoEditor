@@ -8,6 +8,9 @@ import {
 } from 'node:crypto'
 import { createReadStream, fstatSync, readSync, type Stats } from 'node:fs'
 import { Readable } from 'node:stream'
+import { SN_DEFAULT_PASSWORD } from '@shared/crypto'
+
+export { SN_DEFAULT_PASSWORD }
 
 export const FORMAT_MAGIC = Buffer.from('SNENC3\r\n', 'ascii')
 export const FORMAT_VERSION = 3
@@ -22,7 +25,6 @@ export const IV_LENGTH = 16
 export const SALT_LENGTH = 16
 export const FILE_ID_LENGTH = 16
 export const MEDIA_EXTENSION_LENGTH = 32
-export const SN_DEFAULT_PASSWORD = 'SN-Video-Editor-2026-Default-Key!'
 
 const METADATA_NONCE_LENGTH = 12
 const METADATA_TAG_LENGTH = 16
@@ -80,8 +82,6 @@ export type EncryptedFormatCode =
   | 'UNSUPPORTED_FORMAT'
   | 'INVALID_FILE'
   | 'INVALID_METADATA'
-  | 'INVALID_PASSWORD'
-  | 'OUTPUT_EXISTS'
 
 export class EncryptedFormatError extends Error {
   readonly code: EncryptedFormatCode
@@ -116,9 +116,6 @@ function extensionBytes(extension: string): Buffer {
 export function buildV3Header(input: BuildV3HeaderInput): V3Header {
   if (!Number.isSafeInteger(input.plaintextSize) || input.plaintextSize < 0) {
     throw new Error('明文大小无效')
-  }
-  if (input.plaintextSize > Number.MAX_SAFE_INTEGER - HEADER_LENGTH) {
-    throw new Error('明文大小超出支持范围')
   }
   if (typeof input.password !== 'string' || input.password.length === 0) {
     throw new Error('解密密码不能为空')
@@ -165,7 +162,7 @@ export function parseV3Header(header: Buffer, fileSize: number): V3Header {
     throw new EncryptedFormatError('INVALID_FILE', '加密头密钥模式无效')
   }
   const plainBig = header.readBigUInt64BE(OFFSET_PLAINTEXT_SIZE)
-  if (plainBig > BigInt(Number.MAX_SAFE_INTEGER - HEADER_LENGTH)) {
+  if (plainBig > BigInt(Number.MAX_SAFE_INTEGER)) {
     throw new EncryptedFormatError('INVALID_FILE', '加密文件明文大小超出支持范围')
   }
   const plaintextSize = Number(plainBig)
@@ -201,7 +198,6 @@ export function deriveV3Keys(password: string | Uint8Array, salt: Uint8Array): V
     throw new Error('加密头中的 Salt 长度无效')
   }
   const material = pbkdf2Sync(passwordBytes, salt, KDF_ITERATIONS, KEY_LENGTH * 2, 'sha256')
-  passwordBytes.fill(0)
   return {
     contentKey: material.subarray(0, KEY_LENGTH),
     metadataKey: material.subarray(KEY_LENGTH)
@@ -366,8 +362,7 @@ export function unlockV3Header(
   password: string
 ): { header: V3Header; metadata: V3Metadata | null; keys: V3Keys } {
   const parsed = parseV3Header(header, fileSize)
-  const effectivePassword = parsed.keyMode === 'default' ? SN_DEFAULT_PASSWORD : password
-  const keys = deriveV3Keys(effectivePassword, parsed.salt)
+  const keys = deriveV3Keys(password, parsed.salt)
   const metadata = readV3MetadataFromHeader(parsed.bytes, keys.metadataKey)
   return { header: parsed, metadata, keys }
 }
@@ -420,13 +415,6 @@ export function nextV3MetadataUpdate(
     offset: METADATA_SLOT_OFFSETS[slotIndex]!,
     bytes
   }
-}
-
-export function decodeV3FileIdFromHeader(header: Buffer): Buffer {
-  if (header.length < HEADER_CORE_LENGTH) {
-    throw new EncryptedFormatError('FILE_TOO_SHORT', '未能读取完整的加密头')
-  }
-  return Buffer.from(header.subarray(OFFSET_FILE_ID, OFFSET_FILE_ID + FILE_ID_LENGTH))
 }
 
 export function addCounterBe(initialCounter: Buffer, blockOffset: bigint): Buffer {

@@ -120,6 +120,12 @@ export interface DecryptedFileResult {
   displayName: string
 }
 
+/** 加密到文件后的结果（输出名为 sn3_<文件ID>.enc） */
+export interface EncryptedFileResult {
+  outputPath: string
+  displayName: string
+}
+
 /** 更新名称槽后的结果（generation 与新槽序号可用于确认只写了另一个槽） */
 export interface RenamedDisplayNameInfo {
   displayName: string

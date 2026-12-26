@@ -5,21 +5,21 @@ import { formatSpeed } from '@shared/format'
 import { runBatch } from './batch-runner'
 import { createLogger } from './logger'
 import { AppError, toMessage } from './errors'
-import { EncryptedFormatError } from './crypto-v3'
+import { EncryptedFormatError, HEADER_LENGTH } from './crypto-v3'
 import {
+  CryptoFileError,
   decryptV3File,
   encryptV3File,
   readV3FileInfo,
   renameV3DisplayName
 } from './crypto-v3-files'
-import type { DecryptedFileResult, EncryptedFileInfo } from '@shared/models'
-import type { BatchResult } from '@shared/batch'
+import type { DecryptedFileResult, EncryptedFileInfo, EncryptedFileResult } from '@shared/models'
+import type { CryptoBatchOutput, CryptoBatchResult } from '@shared/batch'
 
 const logger = createLogger('crypto')
 
 const PROGRESS_INTERVAL_MS = 100
 const SPEED_WINDOW_MS = 2000
-const HEADER_LENGTH_BYTES = 4096
 
 export interface CryptoProgressCallback {
   (data: {
@@ -36,8 +36,8 @@ export interface CryptoProgressCallback {
 
 export interface EncryptCryptoOptions {
   input: string
-  /** 最终输出 `.enc` 路径 */
-  output: string
+  /** 输出目录；文件名由文件头中的随机文件 ID 生成 */
+  outputDir: string
   password: string
   /** 名称元数据；默认取源文件名 */
   displayName?: string
@@ -55,7 +55,7 @@ export interface DecryptCryptoOptions {
 }
 
 export interface BatchEncryptCryptoOptions {
-  files: { input: string; output: string; displayName?: string }[]
+  files: { input: string; outputDir: string; displayName?: string }[]
   password: string
   onProgress?: CryptoProgressCallback
 }
@@ -159,12 +159,15 @@ function toCryptoAppError(error: unknown, label: string): AppError {
     return error
   }
   if (error instanceof EncryptedFormatError) {
+    return new AppError(`${label}: ${error.message}`, { code: 'UNSUPPORTED_CRYPTO_FORMAT', cause: error })
+  }
+  if (error instanceof CryptoFileError) {
     const code =
       error.code === 'INVALID_PASSWORD'
         ? 'INVALID_PASSWORD'
         : error.code === 'OUTPUT_EXISTS'
           ? 'OUTPUT_EXISTS'
-          : 'UNSUPPORTED_CRYPTO_FORMAT'
+          : 'INVALID_INPUT'
     return new AppError(`${label}: ${error.message}`, { code, cause: error })
   }
   if (error instanceof Error && error.name === 'AbortError') {
@@ -186,9 +189,9 @@ function emitDone(onProgress: CryptoProgressCallback | undefined): void {
 async function encryptFileCore(
   opts: EncryptCryptoOptions,
   signal: AbortSignal
-): Promise<boolean> {
+): Promise<EncryptedFileResult | null> {
   if (signal.aborted) {
-    return false
+    return null
   }
   if (!fs.existsSync(opts.input)) {
     throw new AppError(`输入文件不存在: ${opts.input}`, { code: 'INVALID_INPUT' })
@@ -204,19 +207,19 @@ async function encryptFileCore(
   }
   const report = createProgressReporter(totalSize, opts.onProgress)
   try {
-    await encryptV3File({
+    const result = await encryptV3File({
       inputPath: opts.input,
-      outputPath: opts.output,
+      outputDir: opts.outputDir,
       password: opts.password,
       ...(opts.displayName !== undefined ? { displayName: opts.displayName } : {}),
       signal,
       onProgress: report
     })
     emitDone(opts.onProgress)
-    return true
+    return result
   } catch (error) {
     if (signal.aborted) {
-      return false
+      return null
     }
     logger.debug('v3 加密失败：', opts.input, toMessage(error))
     throw toCryptoAppError(error, '加密失败')
@@ -224,7 +227,7 @@ async function encryptFileCore(
 }
 
 /** 加密单个文件：只写 SN 加密文件 v3，不覆盖已有输出。 */
-export function encryptFile(opts: EncryptCryptoOptions): Promise<boolean> {
+export function encryptFile(opts: EncryptCryptoOptions): Promise<EncryptedFileResult | null> {
   return runWithCancellation(opts.signal, (signal) => encryptFileCore(opts, signal))
 }
 
@@ -238,12 +241,9 @@ async function decryptFileCore(
   if (!fs.existsSync(opts.input)) {
     throw new AppError(`输入文件不存在: ${opts.input}`, { code: 'INVALID_INPUT' })
   }
-  if (!opts.password) {
-    throw new AppError('密码不能为空', { code: 'INVALID_INPUT' })
-  }
   let totalSize = 0
   try {
-    totalSize = Math.max(0, fs.statSync(opts.input).size - HEADER_LENGTH_BYTES)
+    totalSize = Math.max(0, fs.statSync(opts.input).size - HEADER_LENGTH)
   } catch {
     totalSize = 0
   }
@@ -273,25 +273,33 @@ export function decryptFile(opts: DecryptCryptoOptions): Promise<DecryptedFileRe
 }
 
 /** 批量加密文件；整个批次共用一个取消信号。 */
-export async function batchEncryptFiles(opts: BatchEncryptCryptoOptions): Promise<BatchResult> {
+export async function batchEncryptFiles(opts: BatchEncryptCryptoOptions): Promise<CryptoBatchResult> {
   const controller = new AbortController()
   const previousController = activeController
   activeController = controller
+  const outputs: CryptoBatchOutput[] = []
   try {
-    return await runBatch({
+    const result = await runBatch({
       items: opts.files,
       isCancelled: () => controller.signal.aborted,
       onProgress: opts.onProgress,
-      run: (file, { report }) =>
-        encryptFile({
+      run: async (file, { report }) => {
+        const encrypted = await encryptFile({
           input: file.input,
-          output: file.output,
+          outputDir: file.outputDir,
           ...(file.displayName !== undefined ? { displayName: file.displayName } : {}),
           password: opts.password,
           signal: controller.signal,
           onProgress: report
         })
+        if (encrypted === null) {
+          return false
+        }
+        outputs.push({ input: file.input, outputPath: encrypted.outputPath })
+        return true
+      }
     })
+    return { ...result, outputs }
   } finally {
     if (activeController === controller) {
       activeController = previousController
@@ -300,12 +308,13 @@ export async function batchEncryptFiles(opts: BatchEncryptCryptoOptions): Promis
 }
 
 /** 批量解密文件；每个文件的密码模式由 v3 头决定（默认密钥文件始终自动使用默认密钥）。 */
-export async function batchDecryptFiles(opts: BatchDecryptCryptoOptions): Promise<BatchResult> {
+export async function batchDecryptFiles(opts: BatchDecryptCryptoOptions): Promise<CryptoBatchResult> {
   const controller = new AbortController()
   const previousController = activeController
   activeController = controller
+  const outputs: CryptoBatchOutput[] = []
   try {
-    return await runBatch({
+    const result = await runBatch({
       items: opts.files,
       isCancelled: () => controller.signal.aborted,
       onProgress: opts.onProgress,
@@ -317,9 +326,13 @@ export async function batchDecryptFiles(opts: BatchDecryptCryptoOptions): Promis
           signal: controller.signal,
           onProgress: report
         })
+        if (result !== null) {
+          outputs.push({ input: file.input, outputPath: result.outputPath })
+        }
         return result !== null
       }
     })
+    return { ...result, outputs }
   } finally {
     if (activeController === controller) {
       activeController = previousController

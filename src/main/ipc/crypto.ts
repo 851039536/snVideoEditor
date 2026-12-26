@@ -22,7 +22,7 @@ export function registerCryptoHandlers(): void {
   // 加解密可能处理超大文件，给足锁租期，避免 30s 默认值在任务运行中提前解锁
   const CRYPTO_OPERATION_TIMEOUT_MS = 30 * 60 * 1000;
 
-  wrapOperation<Pick<EncryptCryptoOptions, 'input' | 'output' | 'password' | 'displayName'>>(
+  wrapOperation<Pick<EncryptCryptoOptions, 'input' | 'outputDir' | 'password' | 'displayName'>>(
     'crypto:encrypt',
     'crypto',
     'encrypt',

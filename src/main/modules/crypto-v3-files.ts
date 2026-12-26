@@ -14,7 +14,6 @@ import {
   fileIdHex,
   initialV3MetadataSlots,
   nextV3MetadataUpdate,
-  parseV3Header,
   readHeaderFromFd,
   unlockV3Header,
   validateDisplayName,
@@ -22,17 +21,45 @@ import {
   type V3Keys,
   type V3Metadata
 } from './crypto-v3'
-import type { DecryptedFileResult, EncryptedFileInfo } from '@shared/models'
+import { isVideoFile } from '@shared/mediaExt'
+import type { DecryptedFileResult, EncryptedFileInfo, EncryptedFileResult } from '@shared/models'
 
 const CHUNK_SIZE = 256 * 1024
 const MAX_NAME_ATTEMPTS = 10000
 const MAX_OUTPUT_NAME_BYTES = 180
-const VIDEO_NAME_EXTENSIONS = new Set([
-  'mp4', 'mkv', 'avi', 'mov', 'wmv', 'flv', 'webm', 'm4v', '3gp'
-])
+const MAX_PLAINTEXT_SIZE = Number.MAX_SAFE_INTEGER - HEADER_LENGTH
 const WINDOWS_RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i
 // 控制字符、Windows 非法文件名字符与双向控制字符一律替换；显示名只是标签，不能作路径。
 const INVALID_FILE_NAME_CHARS = /[\u0000-\u001f\u007f<>:"/\\|?*\u202a-\u202e\u2066-\u2069]/g
+
+export type CryptoFileErrorCode = 'INVALID_PASSWORD' | 'OUTPUT_EXISTS' | 'UNSUPPORTED_INPUT'
+
+/** 文件操作特有错误，避免把密码与输出冲突混进纯格式错误码。 */
+export class CryptoFileError extends Error {
+  readonly code: CryptoFileErrorCode
+
+  constructor(code: CryptoFileErrorCode, message: string) {
+    super(message)
+    this.name = 'CryptoFileError'
+    this.code = code
+  }
+}
+
+/**
+ * 按文件头解释输入密码：默认密钥文件忽略传入值，自定义密码文件必须提供非空密码。
+ * 返回 null 表示自定义密码缺失，调用方按“尚未解锁/需要密码”处理。
+ */
+export function effectiveV3Password(
+  keyMode: V3Header['keyMode'],
+  suppliedPassword: string | undefined
+): string | null {
+  if (keyMode === 'default') {
+    return SN_DEFAULT_PASSWORD
+  }
+  return typeof suppliedPassword === 'string' && suppliedPassword.length > 0
+    ? suppliedPassword
+    : null
+}
 
 function throwIfAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted) {
@@ -75,26 +102,6 @@ function readPumpError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error))
 }
 
-async function readHeaderFromHandle(handle: FileHandle): Promise<{ header: V3Header; size: number }> {
-  const stat = await handle.stat()
-  if (!stat.isFile()) {
-    throw new EncryptedFormatError('INVALID_FILE', '目标不是普通文件')
-  }
-  if (!Number.isSafeInteger(stat.size)) {
-    throw new EncryptedFormatError('INVALID_FILE', '文件大小超出支持范围')
-  }
-  const raw = Buffer.alloc(HEADER_LENGTH)
-  let offset = 0
-  while (offset < HEADER_LENGTH) {
-    const { bytesRead } = await handle.read(raw, offset, HEADER_LENGTH - offset, offset)
-    if (bytesRead === 0) {
-      break
-    }
-    offset += bytesRead
-  }
-  return { header: parseV3Header(raw.subarray(0, offset), stat.size), size: stat.size }
-}
-
 function numberedName(name: string, attempt: number): string {
   if (attempt === 0) {
     return name
@@ -123,8 +130,7 @@ export function sanitizeOutputFileName(displayName: string, mediaExtension: stri
   if (WINDOWS_RESERVED_NAME.test(name)) {
     name = `_${name}`
   }
-  const currentExt = name.lastIndexOf('.') > 0 ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : ''
-  if (!VIDEO_NAME_EXTENSIONS.has(currentExt)) {
+  if (!isVideoFile(name)) {
     name = `${name}.${extension}`
   }
   const dot = name.lastIndexOf('.')
@@ -136,26 +142,13 @@ export function sanitizeOutputFileName(displayName: string, mediaExtension: stri
   return `${stem || '视频'}${suffix}`
 }
 
-/** 根据名称元数据选择输出目录中尚未占用的文件名（仅预检，不用于最终发布）。 */
-export function findAvailableOutputPath(
-  outputDir: string,
-  displayName: string,
-  mediaExtension: string
-): string {
-  const safeName = sanitizeOutputFileName(displayName, mediaExtension)
-  for (let attempt = 0; attempt < MAX_NAME_ATTEMPTS; attempt += 1) {
-    const candidate = path.join(outputDir, numberedName(safeName, attempt))
-    if (!fs.existsSync(candidate)) {
-      return candidate
-    }
-  }
-  throw new Error('同名输出文件过多，无法生成安全的新文件名')
-}
-
 export interface EncryptV3FileOptions {
   inputPath: string
-  outputPath: string
+  /** 输出目录；文件名只由文件头中的随机文件 ID 生成 */
+  outputDir: string
   password: string
+  /** 可选固定文件 ID，供确定性测试与碰撞用例使用；正常调用不传 */
+  fileId?: Buffer
   /** 写入名称槽的显示名；默认使用源文件名 */
   displayName?: string
   chunkSize?: number
@@ -163,20 +156,17 @@ export interface EncryptV3FileOptions {
   signal?: AbortSignal
 }
 
-export interface EncryptV3FileResult {
-  outputPath: string
-  displayName: string
-}
+export type EncryptV3FileResult = EncryptedFileResult
 
-/** 写入完整 v3 `.enc`：4096 字节头（含名称槽 0）后接 AES-256-CTR 密文；不覆盖已有输出。 */
+/** 写入完整 v3 `.enc`：固定 sn3_<文件ID>.enc 命名，密文不覆盖已有输出。 */
 export async function encryptV3File(options: EncryptV3FileOptions): Promise<EncryptV3FileResult> {
   const inputPath = path.resolve(options.inputPath)
-  const outputPath = path.resolve(options.outputPath)
-  if (inputPath === outputPath) {
-    throw new Error('输入和输出不能是同一个文件')
-  }
+  const outputDir = path.resolve(options.outputDir)
   if (typeof options.password !== 'string' || options.password.length === 0) {
     throw new Error('密码不能为空')
+  }
+  if (!isVideoFile(inputPath)) {
+    throw new CryptoFileError('UNSUPPORTED_INPUT', '只能加密普通视频文件')
   }
   const displayName = validateDisplayName(options.displayName ?? path.basename(inputPath))
   const extension = path.extname(inputPath).slice(1).toLowerCase()
@@ -184,34 +174,42 @@ export async function encryptV3File(options: EncryptV3FileOptions): Promise<Encr
   let source: FileHandle | null = null
   let output: FileHandle | null = null
   let keys: V3Keys | null = null
-  let partPath = `${outputPath}.part`
+  let partPath = ''
   try {
+    const dirStat = await fs.promises.stat(outputDir)
+    if (!dirStat.isDirectory()) {
+      throw new Error('输出位置不是目录')
+    }
     source = await fs.promises.open(inputPath, 'r')
     const stat = await source.stat()
     if (!stat.isFile()) {
       throw new Error('输入不是普通文件')
     }
-    if (!Number.isSafeInteger(stat.size)) {
+    if (!Number.isSafeInteger(stat.size) || stat.size > MAX_PLAINTEXT_SIZE) {
       throw new Error('输入文件大小超出支持范围')
-    }
-    if (fs.existsSync(outputPath)) {
-      throw new EncryptedFormatError('OUTPUT_EXISTS', '输出文件已存在，不会覆盖已有文件')
     }
     const header = buildV3Header({
       plaintextSize: stat.size,
       mediaExtension: extension,
       password: options.password,
-      ...(options.password === SN_DEFAULT_PASSWORD ? {} : { keyMode: 'password' as const })
+      ...(options.fileId ? { fileId: options.fileId } : {})
     })
-    keys = deriveV3Keys(
-      header.keyMode === 'default' ? SN_DEFAULT_PASSWORD : options.password,
-      header.salt
-    )
+    const outputPath = path.join(outputDir, `sn3_${fileIdHex(header.fileId)}.enc`)
+    if (fs.existsSync(outputPath)) {
+      throw new CryptoFileError('OUTPUT_EXISTS', '输出文件已存在，不会覆盖已有文件')
+    }
+    const effectivePassword = effectiveV3Password(header.keyMode, options.password)
+    if (!effectivePassword) {
+      throw new CryptoFileError('INVALID_PASSWORD', '密码不能为空')
+    }
+    keys = deriveV3Keys(effectivePassword, header.salt)
     const initial = initialV3MetadataSlots(header.bytes, keys.metadataKey, displayName, Date.now())
     const fullHeader = Buffer.from(header.bytes)
     initial.slots.copy(fullHeader, HEADER_CORE_LENGTH)
+    const outputMode = (stat.mode & 0o666) || 0o644
 
-    output = await fs.promises.open(partPath, 'w')
+    partPath = path.join(outputDir, `.fnenc-${randomBytes(12).toString('hex')}.part`)
+    output = await fs.promises.open(partPath, 'wx', outputMode)
     await writeAll(output, fullHeader)
     const cipher = createCipheriv('aes-256-ctr', keys.contentKey, header.iv)
     const buffer = Buffer.allocUnsafe(Math.min(chunkSize, Math.max(stat.size, 1)))
@@ -230,17 +228,30 @@ export async function encryptV3File(options: EncryptV3FileOptions): Promise<Encr
     if (tail.length > 0) {
       await writeAll(output, tail)
     }
+    const after = await source.stat()
+    if (
+      after.size !== stat.size ||
+      after.mtimeMs !== stat.mtimeMs ||
+      after.ino !== stat.ino ||
+      after.dev !== stat.dev
+    ) {
+      throw new Error('源视频在加密过程中发生变化，已中止且不会发布加密文件')
+    }
+    const outputStat = await output.stat()
+    if (!outputStat.isFile() || outputStat.size !== HEADER_LENGTH + stat.size) {
+      throw new Error('加密输出大小校验失败，已中止')
+    }
+    throwIfAborted(options.signal)
     await output.sync()
     await output.close()
     output = null
-    await source.close()
-    source = null
+    throwIfAborted(options.signal)
 
     try {
       await fs.promises.link(partPath, outputPath)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-        throw new EncryptedFormatError('OUTPUT_EXISTS', '输出文件已存在，不会覆盖已有文件')
+        throw new CryptoFileError('OUTPUT_EXISTS', '输出文件已存在，不会覆盖已有文件')
       }
       throw error
     }
@@ -259,10 +270,9 @@ export async function encryptV3File(options: EncryptV3FileOptions): Promise<Encr
       keys.contentKey.fill(0)
       keys.metadataKey.fill(0)
     }
-    if (fs.existsSync(partPath)) {
+    if (partPath && fs.existsSync(partPath)) {
       removeQuietly(partPath)
     }
-    partPath = ''
   }
 }
 
@@ -286,9 +296,6 @@ export interface DecryptV3FileResult extends DecryptedFileResult {
 export async function decryptV3File(options: DecryptV3FileOptions): Promise<DecryptV3FileResult> {
   const inputPath = path.resolve(options.inputPath)
   const outputDir = path.resolve(options.outputDir)
-  if (typeof options.password !== 'string' || options.password.length === 0) {
-    throw new Error('密码不能为空')
-  }
   const chunkSize = Math.max(4096, options.chunkSize ?? CHUNK_SIZE)
   const dirStat = await fs.promises.stat(outputDir)
   if (!dirStat.isDirectory()) {
@@ -298,19 +305,22 @@ export async function decryptV3File(options: DecryptV3FileOptions): Promise<Decr
   let output: FileHandle | null = null
   let keys: V3Keys | null = null
   let tempPath = ''
-  let published = false
   try {
     source = await fs.promises.open(inputPath, 'r')
-    const { header, size } = await readHeaderFromHandle(source)
-    const unlocked = unlockV3Header(header.bytes, size, options.password)
+    const { header, stat } = readHeaderFromFd(source.fd)
+    const effectivePassword = effectiveV3Password(header.keyMode, options.password)
+    if (!effectivePassword) {
+      throw new CryptoFileError('INVALID_PASSWORD', '请输入该文件的解密密码')
+    }
+    const unlocked = unlockV3Header(header.bytes, stat.size, effectivePassword)
     keys = unlocked.keys
     const metadata = unlocked.metadata
     if (!metadata) {
-      throw new EncryptedFormatError('INVALID_PASSWORD', '密码不正确，或名称元数据已损坏')
+      throw new CryptoFileError('INVALID_PASSWORD', '密码不正确，或名称元数据已损坏')
     }
     const outputName = sanitizeOutputFileName(metadata.displayName, header.mediaExtension)
 
-    tempPath = path.join(outputDir, `.snenc-${randomBytes(8).toString('hex')}.part`)
+    tempPath = path.join(outputDir, `.fnenc-${randomBytes(12).toString('hex')}.part`)
     output = await fs.promises.open(tempPath, 'wx', 0o600)
     const decipher = createDecipheriv('aes-256-ctr', keys.contentKey, header.iv)
     const buffer = Buffer.allocUnsafe(Math.min(chunkSize, Math.max(header.plaintextSize, 1)))
@@ -334,17 +344,29 @@ export async function decryptV3File(options: DecryptV3FileOptions): Promise<Decr
     if (tail.length > 0) {
       await writeAll(output, tail)
     }
+    const after = await source.stat()
+    if (
+      after.size !== stat.size ||
+      after.mtimeMs !== stat.mtimeMs ||
+      after.ino !== stat.ino ||
+      after.dev !== stat.dev
+    ) {
+      throw new Error('加密文件在解密过程中发生变化，已中止且不会发布明文')
+    }
+    const outputStat = await output.stat()
+    if (!outputStat.isFile() || outputStat.size !== header.plaintextSize) {
+      throw new Error('解密输出大小校验失败，已中止')
+    }
+    throwIfAborted(options.signal)
     await output.sync()
     await output.close()
     output = null
-    await source.close()
-    source = null
+    throwIfAborted(options.signal)
 
     for (let attempt = 0; attempt < MAX_NAME_ATTEMPTS; attempt += 1) {
       const candidate = path.join(outputDir, numberedName(outputName, attempt))
       try {
         await fs.promises.link(tempPath, candidate)
-        published = true
         try {
           await fs.promises.unlink(tempPath)
         } catch {
@@ -373,7 +395,7 @@ export async function decryptV3File(options: DecryptV3FileOptions): Promise<Decr
       keys.contentKey.fill(0)
       keys.metadataKey.fill(0)
     }
-    if (!published && tempPath && fs.existsSync(tempPath)) {
+    if (tempPath && fs.existsSync(tempPath)) {
       removeQuietly(tempPath)
     }
   }
@@ -386,13 +408,8 @@ export function readV3FileInfo(inputPath: string, password?: string): EncryptedF
     fd = fs.openSync(inputPath, 'r')
     const { header, stat } = readHeaderFromFd(fd)
     let metadata: V3Metadata | null = null
-    let effectivePassword: string | undefined
-    if (header.keyMode === 'default') {
-      effectivePassword = SN_DEFAULT_PASSWORD
-    } else if (typeof password === 'string' && password.length > 0) {
-      effectivePassword = password
-    }
-    if (effectivePassword !== undefined) {
+    const effectivePassword = effectiveV3Password(header.keyMode, password)
+    if (effectivePassword !== null) {
       try {
         metadata = unlockV3Header(header.bytes, stat.size, effectivePassword).metadata
       } catch {
@@ -448,11 +465,15 @@ export function renameV3DisplayName(
   try {
     fd = fs.openSync(inputPath, 'r+')
     const { header, stat } = readHeaderFromFd(fd)
-    const unlocked = unlockV3Header(header.bytes, stat.size, password)
+    const effectivePassword = effectiveV3Password(header.keyMode, password)
+    if (!effectivePassword) {
+      throw new CryptoFileError('INVALID_PASSWORD', '请输入该文件的解密密码')
+    }
+    const unlocked = unlockV3Header(header.bytes, stat.size, effectivePassword)
     keys = unlocked.keys
     const current = unlocked.metadata
     if (!current) {
-      throw new EncryptedFormatError('INVALID_PASSWORD', '密码不正确，或名称元数据已损坏')
+      throw new CryptoFileError('INVALID_PASSWORD', '密码不正确，或名称元数据已损坏')
     }
     const update = nextV3MetadataUpdate(header.bytes, keys.metadataKey, current, newDisplayName)
     let offset = 0
